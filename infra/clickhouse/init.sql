@@ -48,6 +48,7 @@ FROM databrain.purchase_minute_q;
 CREATE TABLE IF NOT EXISTS databrain.decisions_q (
     at_ms UInt64, in_cart_eps Float64, in_view_eps Float64, backlog_cart UInt64, backlog_view UInt64,
     raw_backlog_cart UInt64, raw_backlog_view UInt64, signal String, age_s Float64,
+    processed_cart UInt64, processed_view UInt64, moving_cart UInt64, moving_view UInt64,
     cart Float64, view Float64, version UInt64
 ) ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', kafka_topic_list = 'log.decisions',
   kafka_group_name = 'ch-decisions', kafka_format = 'JSONEachRow';
@@ -56,12 +57,16 @@ CREATE TABLE IF NOT EXISTS databrain.decisions (
     at DateTime64(3), in_cart_eps Float64, in_view_eps Float64, backlog_cart UInt64, backlog_view UInt64,
     raw_backlog_cart UInt64, raw_backlog_view UInt64,   -- 추측 항법 전 측정값 (ADR-0008)
     signal LowCardinality(String), age_s Float64,       -- 처리 위치를 어디서 읽었나(flink/commit), 몇 초 묵었나
+    -- 누적 처리 위치와 이동 중인 양 (ADR-0019). 밤의 모형 교정이 '읽은 수 = Δ(처리 위치)'로
+    -- 바로 구할 수 있다. '유입 − 밀림 증가' 뺄셈은 실제 기록에서 35~38%가 음수가 됐다 (ADR-0017)
+    processed_cart UInt64, processed_view UInt64, moving_cart UInt64, moving_view UInt64,
     cart Float64, view Float64, version UInt64
 ) ENGINE = MergeTree ORDER BY at;
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS databrain.decisions_mv TO databrain.decisions AS
 SELECT fromUnixTimestamp64Milli(toInt64(at_ms)) AS at, in_cart_eps, in_view_eps, backlog_cart, backlog_view,
-       raw_backlog_cart, raw_backlog_view, signal, age_s, cart, view, version
+       raw_backlog_cart, raw_backlog_view, signal, age_s,
+       processed_cart, processed_view, moving_cart, moving_view, cart, view, version
 FROM databrain.decisions_q;
 
 -- ---------- 화면용: 추정치에 오차 범위를 붙여 보여 준다 (ADR-0015)

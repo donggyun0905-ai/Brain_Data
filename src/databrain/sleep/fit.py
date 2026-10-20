@@ -36,6 +36,16 @@ ADR-0005는 `filter_cost`를 'E1에서 측정해 기획서 가정(5%)과 비교'
 ## 믿을 수 없을 때는 믿지 않는다
 점이 너무 적거나, 읽은 수가 거의 변하지 않아 직선을 정할 수 없거나, 기울기가 양수로
 나오면(모형과 어긋남) `ok=False`로 돌려준다. 호출하는 쪽은 그 밤의 교정을 건너뛴다.
+
+## 추정기가 세 개인 이유 (셋 다 남겨 둔다)
+| 함수 | 읽은 수를 어떻게 구하나 | 상태 |
+| --- | --- | --- |
+| `fit_capacity` | 유입 − 밀림 증가 (1초 단위 뺄셈) | 실제 기록에서 35~38%가 음수 → 못 씀 (ADR-0017) |
+| `fit_from_rates` | 여러 초를 묶어 뺄셈 + 기록된 비율 | 실제 기록에서 작동. 2026-10-19까지의 기본값 (ADR-0017) |
+| `fit_from_processed` | **Δ(누적 처리 위치)** — 뺄셈 없음 | 2026-10-20 추가. 근본 해법 (ADR-0019) |
+
+셋을 함께 돌려 결과가 어긋나는지 보는 것 자체가 **신호 품질을 알려 준다.**
+처리 위치를 못 읽는 상황(Flink REST 장애)에서는 `fit_from_rates`가 대비책이 된다.
 """
 from __future__ import annotations
 
@@ -44,7 +54,11 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Decision:
-    """`log.decisions` 한 줄. 측정값인 raw_backlog_*를 쓴다 (추측 항법으로 보정한 값이 아니라)."""
+    """`log.decisions` 한 줄. 측정값인 raw_backlog_*를 쓴다 (추측 항법으로 보정한 값이 아니라).
+
+    processed_* / moving_* 는 2026-10-20에 추가됐다 (ADR-0019). 누적 처리 위치의 합이라
+    `읽은 수 = Δ(처리 위치)`로 바로 구할 수 있다. 그 전에 쌓인 기록에는 없으므로 기본값은 None이다.
+    """
     at_s: float
     in_cart_eps: float
     in_view_eps: float
@@ -52,6 +66,11 @@ class Decision:
     backlog_view: float
     cart: float
     view: float
+    processed_cart: float | None = None
+    processed_view: float | None = None
+    moving_cart: float = 0.0
+    moving_view: float = 0.0
+    signal: str = ""          # 처리 위치를 어디서 읽었나: "flink" | "commit" | "" (모름)
 
 
 @dataclass(frozen=True)
@@ -133,55 +152,127 @@ def _quantile(xs: list[float], q: float) -> float:
     return s[lo] + (s[hi] - s[lo]) * (pos - lo)
 
 
-def fit_capacity(rows: list[Decision], min_backlog_s: float = 1.0, bins: int = 8,
-                 q: float = 0.9, min_saturated: int = 30, min_spread: float = 1.2) -> Fit:
-    """판단 기록에서 (capacity_eps, filter_cost)를 되찾는다.
+def fit_line_from_steps(st: list[Step], label: str, min_backlog_s: float = 1.0, bins: int = 8,
+                        q: float = 0.9, min_saturated: int = 30, min_spread: float = 1.2,
+                        min_r2: float = 0.5) -> Fit:
+    """구간 목록에서 (capacity, filter_cost)를 외피 직선으로 맞춘다.
 
-    min_backlog_s: 밀림이 '초당 유입의 이 배수' 이상이면 처리 단계가 꽉 찼다고 본다
-    bins, q      : 읽은 수로 bins개 구간을 나눠 각 구간의 q분위수로 위쪽 외피를 만든다
-    min_saturated, min_spread: 이보다 모자라면 믿지 않는다 (ok=False)
+    `steps`(뺄셈)와 `steps_from_processed`(Δ처리 위치)가 이 함수를 함께 쓴다.
+    구간을 만드는 방법만 다르고, 맞추는 방법은 같기 때문이다.
+
+    min_r2: 외피 직선이 점들을 이 정도는 설명해야 믿는다. **없으면 안 된다** —
+            2026-10-20에 테스트가 잡았다: 밀림에 ±3,000 잡음을 섞으면 뺄셈 방식이 `ok=True`로
+            capacity 12,494(정답 10,000), filter_cost 0.011(정답 0.05)을 돌려줬고 r²는 0.019였다.
+            부호와 범위만 보면 '그럴듯한 거짓값'을 막을 수 없다.
     """
-    st = steps(rows)
     # 꽉 찼는지는 '이미 쌓여 있던 것 중 못 읽고 남은 양'으로 본다.
     #   남은 양 = 구간 시작 밀림 - 읽은 수
     # 밀림 값 자체와 유입량을 비교하면 안 된다. 구간 시작 밀림에는 그 구간의 유입이 이미 들어 있어서,
     # 큐를 다 비운 한가한 순간도 '밀림 = 유입'이 되어 꽉 찬 것처럼 보인다 (2026-10-19 테스트로 발견)
-    sat = [s for s in st
-           if s.read > 0 and (s.backlog_start - s.read) >= min_backlog_s * (s.read / s.dt_s)]
+    sat = [x for x in st
+           if x.read > 0 and (x.backlog_start - x.read) >= min_backlog_s * (x.read / x.dt_s)]
     if len(sat) < min_saturated:
         return Fit(0.0, 0.0, len(st), len(sat), 0.0, 0.0, False,
-                   f"꽉 찬 구간이 {len(sat)}개뿐 (필요 {min_saturated})")
+                   f"[{label}] 꽉 찬 구간이 {len(sat)}개뿐 (필요 {min_saturated})")
 
-    reads = [s.read / s.dt_s for s in sat]
+    reads = [x.read / x.dt_s for x in sat]
     spread = max(reads) / min(reads) if min(reads) > 0 else float("inf")
     if spread < min_spread:
         return Fit(0.0, 0.0, len(st), len(sat), spread, 0.0, False,
-                   f"읽은 수가 거의 일정 (최대/최소 {spread:.2f}) → 직선을 정할 수 없음")
+                   f"[{label}] 읽은 수가 거의 일정 (최대/최소 {spread:.2f}) → 직선을 정할 수 없음")
 
     # 읽은 수 기준 같은 개수씩 구간을 나누고, 각 구간에서 '남긴 수가 위쪽 q번째인 구간 하나'를 집는다.
     # x는 평균, y는 분위수로 따로 집으면 안 된다. 남긴 수는 읽은 수가 적을 때 크므로,
     # 분위수로 집힌 y는 평균보다 작은 x의 것이어서 기울기가 완만해지고 filter_cost가 낮게 나온다
     # (2026-10-19 측정: 정답 0.05 → 0.0456, 0.20 → 0.179). 그래서 짝을 깨지 않고 통째로 집는다
-    order = sorted(sat, key=lambda s: s.read / s.dt_s)
+    order = sorted(sat, key=lambda x: x.read / x.dt_s)
     size = max(1, len(order) // bins)
     pts: list[tuple[float, float]] = []
     for i in range(0, len(order), size):
         chunk = order[i:i + size]
         if len(chunk) < 2:
             continue
-        by_kept = sorted(chunk, key=lambda s: s.kept / s.dt_s)
+        by_kept = sorted(chunk, key=lambda x: x.kept / x.dt_s)
         pick = by_kept[min(len(by_kept) - 1, int(q * (len(by_kept) - 1) + 0.5))]
         pts.append((pick.read / pick.dt_s, pick.kept / pick.dt_s))
     slope, intercept, r2 = _line(pts)
 
     if slope >= 0:
         return Fit(0.0, 0.0, len(st), len(sat), spread, r2, False,
-                   f"기울기가 음수여야 하는데 {slope:.4f} → 비용 모형과 어긋남")
+                   f"[{label}] 기울기가 음수여야 하는데 {slope:.4f} → 비용 모형과 어긋남")
     filter_cost = -slope
     if not (0.0 < filter_cost < 1.0) or intercept <= 0:
         return Fit(intercept, filter_cost, len(st), len(sat), spread, r2, False,
-                   f"값이 범위를 벗어남 (filter_cost {filter_cost:.3f}, capacity {intercept:.0f})")
+                   f"[{label}] 값이 범위를 벗어남 (filter_cost {filter_cost:.3f}, capacity {intercept:.0f})")
+    if r2 < min_r2:
+        return Fit(intercept, filter_cost, len(st), len(sat), spread, r2, False,
+                   f"[{label}] 직선이 점들을 설명하지 못함 (r²={r2:.3f} < {min_r2}) → 잡음이 너무 크다")
     return Fit(intercept, filter_cost, len(st), len(sat), spread, r2, True, "ok")
+
+
+def fit_capacity(rows: list[Decision], **kw) -> Fit:
+    """1초 방식: 읽은 수를 '유입 − 밀림 증가' 뺄셈으로 구한다.
+
+    실제 기록에서는 35~38%가 음수가 되어 쓸 수 없다 (ADR-0017). 비교 대상으로 남겨 둔다.
+    """
+    return fit_line_from_steps(steps(rows), "1초 뺄셈", **kw)
+
+
+def steps_from_processed(rows: list[Decision]) -> list[Step]:
+    """누적 처리 위치의 차이로 구간을 만든다 (ADR-0019). 뺄셈도 밀림도 쓰지 않는다.
+
+        읽은 수(구간) = (구간 끝 처리 위치 − 이동 중인 양) − (구간 시작 처리 위치 − 이동 중인 양)
+
+    이동 중인 양을 빼는 이유: 소스는 거르기 단계보다 약 1,000건 앞서 읽는다 (ADR-0008 실측).
+    거르기 단계가 실제로 처리한 수를 세야 작업량 식과 맞는다.
+
+    processed_* 가 없는 기록(2026-10-20 이전)에는 빈 목록을 돌려준다.
+    """
+    if not rows or rows[0].processed_cart is None:
+        return []
+    out: list[Step] = []
+    for a, b in zip(rows, rows[1:]):
+        dt = b.at_s - a.at_s
+        if dt <= 0 or b.processed_cart is None or b.processed_view is None:
+            continue
+        read = kept = arrivals = 0.0
+        back = False
+        for pa, pb, ma, mb, rate, in_eps in (
+                (a.processed_cart, b.processed_cart, a.moving_cart, b.moving_cart, a.cart, b.in_cart_eps),
+                (a.processed_view, b.processed_view, a.moving_view, b.moving_view, a.view, b.in_view_eps)):
+            r = (pb - mb) - (pa - ma)
+            if r < 0:                      # 작업 재시작·토픽 재생성으로 위치가 되돌아갔다
+                back = True
+                break
+            read += r
+            kept += r * rate
+            arrivals += max(in_eps, 0.0) * dt
+        if back:
+            continue                       # 그 구간만 건너뛴다 (뒤 구간은 그대로 쓴다)
+        out.append(Step(dt, read, kept, a.backlog_cart + a.backlog_view, arrivals))
+    return out
+
+
+def fit_from_processed(rows: list[Decision], window_s: float = 20.0, **kw) -> Fit:
+    """처리 위치 + 창 방식 (ADR-0019). 읽은 총수를 Δ(누적 처리 위치)로 직접 센다.
+
+    1초 단위로 하면(`fit_from_processed_per_second`) 실제 기록에서 기울기가 양수로 나온다.
+    처리 위치를 Flink REST 지표에서 읽는데 그 값이 묶음 단위로 뛰기 때문이다.
+    창으로 묶으면 중간 요동이 상쇄된다.
+    """
+    if not rows or rows[0].processed_cart is None:
+        return Fit(0.0, 0.0, 0, 0, 0.0, 0.0, False,
+                   "[처리 위치] processed_* 칸이 없는 기록이다 (2026-10-20 이전)")
+    return fit_from_rates(rows, window_s=window_s, use_processed=True, **kw)
+
+
+def fit_from_processed_per_second(rows: list[Decision], **kw) -> Fit:
+    """1초 단위 Δ(처리 위치). 비교용으로 남긴다 — 실제 기록에서는 기울기가 양수로 나왔다."""
+    st = steps_from_processed(rows)
+    if not st:
+        return Fit(0.0, 0.0, 0, 0, 0.0, 0.0, False,
+                   "[처리 위치 1초] processed_* 칸이 없는 기록이다")
+    return fit_line_from_steps(st, "처리 위치 1초", **kw)
 
 
 # ---------------------------------------------------------------------------
@@ -230,8 +321,20 @@ class RateWindow:
         return sum(1.0 / (filter_cost + r) for r in self.rates)
 
 
-def rate_windows(rows: list[Decision], window_s: float = 20.0) -> list[RateWindow]:
-    """기록을 window_s초짜리 창으로 묶는다. 읽은 총수는 창 양 끝 밀림만으로 구한다."""
+def rate_windows(rows: list[Decision], window_s: float = 20.0,
+                 use_processed: bool = False) -> list[RateWindow]:
+    """기록을 window_s초짜리 창으로 묶는다.
+
+    use_processed=False: 읽은 총수를 창 양 끝 **밀림**으로 구한다 (ADR-0017)
+    use_processed=True : 읽은 총수를 창 양 끝 **누적 처리 위치**로 구한다 (ADR-0019)
+        `읽은 총수 = (끝 처리 위치 − 끝 이동 중) − (시작 처리 위치 − 시작 이동 중)`
+        밀림도 유입도 쓰지 않는다. 1초 단위 Δ는 Flink REST 지표가 묶음으로 뛰어 들쭉날쭉하지만,
+        창으로 묶으면 중간 요동이 상쇄된다 (뺄셈 방식에서 창이 통했던 것과 같은 이유).
+
+        **`signal`이 "flink"인 줄만 쓴다.** 섞이면 기준이 달라져 Δ가 엉뚱해진다:
+        commit 줄의 처리 위치는 7~9초 묵은 커밋 위치이고(ADR-0008), 그 줄의 이동 중인 양은 0이다.
+        경계를 넘는 창은 이동 중인 양만큼(실측 약 2,000건) 점프한다 (2026-10-20에 겪음)
+    """
     out: list[RateWindow] = []
     i = 0
     while i < len(rows) - 1:
@@ -247,7 +350,15 @@ def rate_windows(rows: list[Decision], window_s: float = 20.0) -> list[RateWindo
             arrivals += (max(rows[k].in_cart_eps, 0.0) + max(rows[k].in_view_eps, 0.0)) * dt
         bl_a = max(0.0, a.backlog_cart) + max(0.0, a.backlog_view)
         bl_b = max(0.0, b.backlog_cart) + max(0.0, b.backlog_view)
-        read = arrivals - (bl_b - bl_a)
+        if use_processed:
+            win = rows[i:j + 1]
+            if any(r.signal != "flink" or r.processed_cart is None for r in win):
+                i = j
+                continue                       # 기준이 섞인 창은 버린다
+            read = ((b.processed_cart - b.moving_cart) + (b.processed_view - b.moving_view)
+                    - (a.processed_cart - a.moving_cart) - (a.processed_view - a.moving_view))
+        else:
+            read = arrivals - (bl_b - bl_a)
         rates = tuple(effective_rate(rows[k]) for k in range(i, j))
         # 꽉 찼는지는 '쌓인 채 못 읽고 남은 양'으로 본다: 그 초의 밀림 - 그 초에 들어온 양.
         # 밀림 값만 보면 안 된다. 기록된 밀림에는 그 초의 유입이 이미 들어 있어서,
@@ -266,7 +377,7 @@ def rate_windows(rows: list[Decision], window_s: float = 20.0) -> list[RateWindo
 
 
 def fit_from_rates(rows: list[Decision], window_s: float = 20.0, min_windows: int = 5,
-                   min_leftover: float = 100.0,
+                   min_leftover: float = 100.0, min_r2: float = 0.5, use_processed: bool = False,
                    fc_grid: tuple[float, ...] = tuple(i / 1000 for i in range(5, 501, 5))) -> Fit:
     """창마다의 (읽은 총수, 비율 목록)으로 capacity와 filter_cost를 맞춘다.
 
@@ -274,7 +385,7 @@ def fit_from_rates(rows: list[Decision], window_s: float = 20.0, min_windows: in
                   한 번이라도 큐가 비면 그 창은 처리 능력이 아니라 유입이 읽은 수를 정하므로 버린다.
                   측정 잡음을 흡수하려고 0이 아니라 약간 큰 값을 기본으로 둔다
     """
-    wins = [w for w in rate_windows(rows, window_s) if w.min_leftover >= min_leftover]
+    wins = [w for w in rate_windows(rows, window_s, use_processed) if w.min_leftover >= min_leftover]
     if len(wins) < min_windows:
         return Fit(0.0, 0.0, len(rows) - 1, len(wins), 0.0, 0.0, False,
                    f"꽉 찬 창이 {len(wins)}개뿐 (필요 {min_windows}). window_s를 줄이거나 폭증을 길게")
@@ -298,4 +409,7 @@ def fit_from_rates(rows: list[Decision], window_s: float = 20.0, min_windows: in
     if fc >= fc_grid[-1] - 1e-9:
         return Fit(cap, fc, len(rows) - 1, len(wins), spread, r2, False,
                    f"filter_cost가 격자 끝({fc:.3f})에 붙었다 → 비용 모형과 어긋남")
+    if r2 < min_r2:
+        return Fit(cap, fc, len(rows) - 1, len(wins), spread, r2, False,
+                   f"창 방식 직선이 점들을 설명하지 못함 (r²={r2:.3f} < {min_r2})")
     return Fit(cap, fc, len(rows) - 1, len(wins), spread, r2, True, "ok")

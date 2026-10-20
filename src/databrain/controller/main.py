@@ -6,6 +6,8 @@
 제어 토픽 메시지는 버전 번호를 가진다 (운영 함정 #5).
 Flink는 더 높은 버전만 받아들이고, 마지막 값은 체크포인트에 저장된다.
 모든 결정은 decisions 토픽에도 남겨 꿈 일기와 뇌 화면의 재료로 쓴다.
+누적 처리 위치(processed_*)와 이동 중인 양(moving_*)도 함께 남긴다. 밤의 모형 교정이
+'읽은 수 = Δ(처리 위치)'로 바로 구할 수 있어, 뺄셈이 음수가 되는 문제를 피한다 (ADR-0017, 0019).
 
 처리 위치 신호 (ADR-0008, --signal):
   auto       Flink REST 처리 위치 + 이동 중인 양 + 추측 항법. REST가 안 되면 커밋 위치 + 추측 항법 (기본)
@@ -81,9 +83,17 @@ def main() -> None:  # pragma: no cover - 실제 브로커 필요
             pos, moving = prog
             raw = {t: backlog(replace(snaps[t], processed=pos[t])) + moving[t] for t in topics}
             source, age = "flink", args.flink_age
+            # 누적 처리 위치의 합 = 그 토픽에서 지금까지 읽은 건수.
+            # 이것을 남겨 두면 밤에 '읽은 수 = Δ(처리 위치)'로 바로 구할 수 있다.
+            # '유입 − 밀림 증가' 뺄셈은 실제 기록에서 35~38%가 음수가 된다 (ADR-0017)
+            proc = {t: sum(pos[t].values()) for t in topics}
+            mov = dict(moving)
         else:
             raw = {t: backlog(snaps[t], use_processed=False) for t in topics}
             source, age = "commit", (c_age if args.signal != "commit" else 0.0)
+            # REST가 없으면 커밋 위치로 대신한다. 어느 쪽인지는 signal 칸으로 구분한다
+            proc = {t: sum(snaps[t].committed.values()) for t in topics}
+            mov = {t: 0 for t in topics}
         bc, bv = dead_reckon(model, rates, raw[TOPIC_CART], raw[TOPIC_VIEW], age)
         rc, rv = (in_rate(prev[t], snaps[t]) for t in topics)
         new = compute_rates(model, rc, rv, bc, bv, rates)
@@ -94,6 +104,8 @@ def main() -> None:  # pragma: no cover - 실제 브로커 필요
             "at_ms": int(now * 1000), "in_cart_eps": rc, "in_view_eps": rv,
             "backlog_cart": round(bc), "backlog_view": round(bv),
             "raw_backlog_cart": raw[TOPIC_CART], "raw_backlog_view": raw[TOPIC_VIEW],
+            "processed_cart": proc[TOPIC_CART], "processed_view": proc[TOPIC_VIEW],
+            "moving_cart": mov[TOPIC_CART], "moving_view": mov[TOPIC_VIEW],
             "signal": source, "age_s": round(age, 2),
             "cart": new.cart, "view": new.view, "version": new.version}).encode())
         producer.poll(0)

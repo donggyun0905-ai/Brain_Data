@@ -29,8 +29,9 @@ import time
 sys.path.insert(0, "src")
 sys.path.insert(0, "tools")
 from databrain.sampling.interval import Z95  # noqa: E402
-from databrain.sleep.fit import (Decision, fit_capacity, fit_from_rates,  # noqa: E402
-                                 rate_windows, steps)
+from databrain.sleep.fit import (Decision, fit_capacity, fit_from_processed,  # noqa: E402
+                                 fit_from_rates, rate_windows, steps,
+                                 steps_from_processed)
 from verify_clickhouse import (ENV, agg_offsets, ch, ch_reset, produced,  # noqa: E402
                                truth, wait_pipeline)
 from verify_flink import reset, submit  # noqa: E402
@@ -78,14 +79,19 @@ def read_decisions() -> list[Decision]:
     """
     rows = []
     sql = ("SELECT toUnixTimestamp64Milli(at)/1000, in_cart_eps, in_view_eps, "
-           "raw_backlog_cart, raw_backlog_view, cart, view FROM databrain.decisions ORDER BY at")
+           "raw_backlog_cart, raw_backlog_view, cart, view, "
+           "processed_cart, processed_view, moving_cart, moving_view, signal "
+           "FROM databrain.decisions ORDER BY at")
     for line in ch(sql).splitlines():
         if not line:
             continue
         a = line.split("\t")
         rows.append(Decision(at_s=float(a[0]), in_cart_eps=float(a[1]), in_view_eps=float(a[2]),
                              backlog_cart=float(a[3]), backlog_view=float(a[4]),
-                             cart=float(a[5]), view=float(a[6])))
+                             cart=float(a[5]), view=float(a[6]),
+                             processed_cart=float(a[7]), processed_view=float(a[8]),
+                             moving_cart=float(a[9]), moving_view=float(a[10]),
+                             signal=a[11]))
     return rows
 
 
@@ -98,7 +104,8 @@ def dump_decisions(rows: list[Decision], out_dir: str = "data/runs") -> str:
     """
     os.makedirs(out_dir, exist_ok=True)
     path = f"{out_dir}/decisions-{time.strftime('%Y%m%d-%H%M%S')}.tsv"
-    cols = ("at_s", "in_cart_eps", "in_view_eps", "backlog_cart", "backlog_view", "cart", "view")
+    cols = ("at_s", "in_cart_eps", "in_view_eps", "backlog_cart", "backlog_view", "cart", "view",
+            "processed_cart", "processed_view", "moving_cart", "moving_view", "signal")
     with open(path, "w", encoding="utf-8") as f:
         f.write("\t".join(cols) + "\n")
         for r in rows:
@@ -113,8 +120,11 @@ def load_decisions(path: str) -> list[Decision]:
         next(f)
         for line in f:
             a = line.rstrip("\n").split("\t")
-            if len(a) == 7:
+            if len(a) == 7:                      # 2026-10-20 이전 기록
                 rows.append(Decision(*(float(x) for x in a)))
+            elif len(a) == 12:
+                vals = [None if x == "None" else float(x) for x in a[:11]] + [a[11]]
+                rows.append(Decision(*vals))
     return rows
 
 
@@ -226,8 +236,11 @@ def run(day: str, speed: str, capacity: float, burst: str | None) -> dict:
     neg = sum(1 for x in st if x.read == 0.0)
     out["모형 교정"] = {"쓸 수 있는 구간": len(st),
                    "읽은 수가 음수여서 깎인 구간": f"{neg}/{len(st)}"}
-    for name, f in (("1초 방식 (fit_capacity)", fit_capacity(rows)),
-                    ("창 방식 (fit_from_rates, 20초)", fit_from_rates(rows, window_s=20.0))):
+    stp = steps_from_processed(rows)
+    out["모형 교정"]["처리 위치로 만든 구간"] = len(stp)
+    for name, f in (("1초 뺄셈 (fit_capacity)", fit_capacity(rows)),
+                    ("창 방식 (fit_from_rates, 20초)", fit_from_rates(rows, window_s=20.0)),
+                    ("처리 위치 (fit_from_processed)", fit_from_processed(rows))):
         out["모형 교정"][name] = {
             "꽉 찬 단위": f.n_saturated, "ok": f.ok, "이유": f.reason,
             "되찾은 capacity": round(f.capacity_eps, 1) if f.ok else None,
