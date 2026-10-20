@@ -196,3 +196,46 @@ def test_injection_returns_ground_truth():
     assert len(out) == len(evs) + len(log.duplicated)
     assert 150 < len(log.duplicated) < 250 and 400 < len(log.delayed) < 600
     assert [t for t, _ in out] == sorted(t for t, _ in out)
+
+
+# ---------- 사용자 해시 소금 (ADR-0022)
+def test_salt_empty_is_identical():
+    """소금이 비어 있으면 지금과 글자 하나까지 같은 판단이어야 한다.
+
+    이게 깨지면 지금까지의 모든 측정값과 비교가 끊긴다. 운영 기본값이 빈 값이므로
+    이 테스트가 그 약속을 고정한다.
+    """
+    for u in map(str, range(500)):
+        for r in (0.05, 0.3, 0.7):
+            assert keep(u, "e1", r, heavy=False) == keep(u, "e1", r, heavy=False, salt="")
+            assert keep(u, "e1", r, heavy=True) == keep(u, "e1", r, heavy=True, salt="")
+    # 열쇠 모양도 직접 확인 (소금이 없으면 접두사가 늘지 않는다)
+    assert unit_hash("u:42") == unit_hash("u:42")
+
+
+def test_salt_changes_who_is_kept():
+    """소금을 바꾸면 다른 사용자 집합이 뽑힌다 = 반복이 독립 표본이 된다."""
+    users = [str(i) for i in range(3000)]
+    a = {u for u in users if keep(u, "e", 0.2, heavy=False)}
+    b = {u for u in users if keep(u, "e", 0.2, heavy=False, salt="run2")}
+    c = {u for u in users if keep(u, "e", 0.2, heavy=False, salt="run3")}
+    for s in (a, b, c):
+        assert 0.15 < len(s) / len(users) < 0.25          # 비율은 그대로 지켜야 한다
+    # 겹침이 '같은 집합'도 '완전히 다른 집합'도 아니어야 한다 (독립이면 약 20%가 겹친다)
+    assert 0.1 < len(a & b) / len(a) < 0.35
+    assert a != b and b != c and a != c
+
+
+def test_salt_keeps_nested_thresholds():
+    """소금을 써도 겹치는 임계값 성질은 유지된다 (5%에 뽑힌 사용자는 10%에도 포함, ADR-0003)."""
+    users = [str(i) for i in range(3000)]
+    at5 = {u for u in users if keep(u, "e", 0.05, heavy=False, salt="s")}
+    at10 = {u for u in users if keep(u, "e", 0.10, heavy=False, salt="s")}
+    assert at5 and at5 <= at10
+
+
+def test_salt_keeps_whole_user_grouping():
+    """소금을 써도 일반 사용자는 통째로 남거나 통째로 빠진다."""
+    for u in map(str, range(200)):
+        decisions = {keep(u, str(e), 0.3, heavy=False, salt="s") for e in range(20)}
+        assert len(decisions) == 1

@@ -1,7 +1,14 @@
 """제어기까지 포함한 전체 흐름 확인 + 그 기록으로 모형 교정 검증 (개발 일지 2-2, ADR-0014 2단계).
 
     python tools/verify_full_flow.py make data/sub/ctl30                  # 11/17 14:00~14:30 만들기
-    python tools/verify_full_flow.py run  data/sub/ctl30 5 1200 600,600,6 # 5배속, 처리능력 1200, 폭증 주입
+    python tools/verify_full_flow.py run  data/sub/ctl30 5 1200 600,600,6       # 5배속, 처리능력 1200, 폭증 주입
+    python tools/verify_full_flow.py run  data/sub/ctl30 5 1200 600,600,6 run2  # + 사용자 해시 소금 (독립 반복)
+
+## 반복 실험에서 소금을 바꾸는 이유 (ADR-0022)
+`keep()`은 고정 해시라서 같은 자료를 다시 돌려도 **같은 사용자가 남는다.** 그래서 전체 흐름을
+3회 돌려도 표본 변동을 잴 수 없고, 좁게 모인 범위를 '재현된 편향'으로 잘못 읽게 된다 (ADR-0018).
+소금을 바꾸면 다른 사용자 집합이 뽑혀 반복이 독립이 된다. 소금은 **작업 인수로** 넘긴다 —
+거르기 단계는 TaskManager에서 돌아 JobManager의 환경 변수가 닿지 않는다.
 
 흐름: 재생기 → Kafka → Flink(거르기·집계) ← 제어기(1초마다 비율 계산) → ClickHouse
 
@@ -33,7 +40,7 @@ from databrain.sleep.fit import (Decision, fit_capacity, fit_from_processed,  # 
                                  fit_from_rates, rate_windows, steps,
                                  steps_from_processed)
 from verify_clickhouse import (ENV, agg_offsets, ch, ch_reset, produced,  # noqa: E402
-                               truth, wait_pipeline)
+                               submit_with_args, truth, wait_pipeline)
 from verify_flink import reset, submit  # noqa: E402
 
 SRC = "data/parquet/2019-11/day=2019-11-17"
@@ -207,12 +214,13 @@ def accuracy(day: str = "data/sub/ctl30") -> dict:
     return out
 
 
-def run(day: str, speed: str, capacity: float, burst: str | None) -> dict:
+def run(day: str, speed: str, capacity: float, burst: str | None, salt: str = "") -> dict:
+    """salt: 사용자 해시 소금. 비우면 지금까지와 같은 표본이고, 바꾸면 독립 반복이 된다 (ADR-0022)."""
     reset()
     ch_reset()
     controller(capacity, up=True)
     submit("vital_job", 1)
-    submit("main_job", 2)
+    submit_with_args("main_job", 2, "", salt)      # [1] 앞머리(없음) [2] 소금
     time.sleep(8)                     # 제어기가 첫 비율을 내보낼 틈
     replay_with_burst(day, speed, burst)
     sent = produced()
@@ -226,7 +234,7 @@ def run(day: str, speed: str, capacity: float, burst: str | None) -> dict:
     rows = read_decisions()
     dumped = dump_decisions(rows)
     print("판단 기록 저장:", dumped, flush=True)
-    out = {"speed": speed, "capacity_given": capacity, "burst": burst,
+    out = {"speed": speed, "capacity_given": capacity, "burst": burst, "salt": salt,
            "sent": sent, "적재": waited, "판단 기록 파일": dumped,
            "제어기": rate_story(rows), "정확도": accuracy(day)}
 
@@ -261,7 +269,8 @@ if __name__ == "__main__":
         make(sys.argv[2])
     elif cmd == "run":
         burst = sys.argv[5] if len(sys.argv) > 5 else None
-        print(json.dumps(run(sys.argv[2], sys.argv[3], float(sys.argv[4]), burst),
+        salt = sys.argv[6] if len(sys.argv) > 6 else ""
+        print(json.dumps(run(sys.argv[2], sys.argv[3], float(sys.argv[4]), burst, salt),
                          ensure_ascii=False, indent=1))
     else:
         raise SystemExit(__doc__)

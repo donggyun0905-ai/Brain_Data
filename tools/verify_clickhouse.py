@@ -79,6 +79,23 @@ def produced() -> dict[str, int]:
     return out
 
 
+def submit_with_args(job: str, n_running: int, *args: str) -> None:
+    """Flink 작업에 인수를 붙여 제출한다. `verify_flink.submit`은 인수를 못 넘긴다.
+
+    소금은 **작업 인수로** 넘긴다. `docker exec`의 환경 변수로는 안 된다 —
+    거르기 단계는 TaskManager에서 돌고, JobManager에 건 환경 변수는 거기 닿지 않는다 (ADR-0022).
+    """
+    r = sh("docker", "exec", "data-brain-jobmanager-1", "flink", "run", "-d", "-py",
+           f"/opt/databrain/src/databrain/flink_jobs/{job}.py", *args)
+    if r.returncode != 0:
+        raise RuntimeError(f"작업 제출 실패 ({job}): {(r.stderr or r.stdout).strip()[-400:]}")
+    while True:
+        jobs = [j for j in rest("/jobs/overview")["jobs"] if j["state"] == "RUNNING"]
+        if len(jobs) >= n_running and all(j["tasks"]["running"] == j["tasks"]["total"] for j in jobs):
+            return
+        time.sleep(1)
+
+
 def ch(sql: str, fmt: str = "TSV") -> str:
     r = subprocess.run(["docker", "exec", CH, "clickhouse-client", "--user", "databrain",
                         "--password", "databrain", "-q", f"{sql} FORMAT {fmt}" if fmt else sql],

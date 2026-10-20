@@ -3,7 +3,7 @@ Flink 메인 경로 (장바구니·조회): 읽으면서 거르기 → 1분 집�
 
 상태: 2026-10-17 가짜 데이터로 실행·정답 대조 확인 (docs/week1.md). 실제 데이터 검증은 11월.
 
-    flink run -d -py /opt/databrain/src/databrain/flink_jobs/main_job.py   (jobmanager 컨테이너 안에서)
+    flink run -d -py /opt/databrain/src/databrain/flink_jobs/main_job.py [앞머리] [소금]
 
 구조 (기획서 '확정된 설계 원칙'):
   events.cart, events.view ──┐  (워터마크는 소스에서 파티션별로, ADR-0007)
@@ -46,6 +46,9 @@ class SheddingFilter(BroadcastProcessFunction):
     흔들림이 다르므로 뒤 단계에서 그 구분이 필요하다 (ADR-0015).
     """
 
+    def __init__(self, salt: str = ""):
+        self.salt = salt                         # 독립 반복 실험용. 운영은 빈 값 (ADR-0022)
+
     def open(self, runtime_context):
         self.heavy = HeavyUserTracker()          # 사용자별 30분 감쇠 건수 50 이상 → 이벤트 단위 (ADR-0010, 0011)
 
@@ -57,7 +60,7 @@ class SheddingFilter(BroadcastProcessFunction):
         h = wire.peek(raw)                       # 본문은 아직 파싱하지 않음
         self.heavy.add(h.user_id, h.event_ms)
         hv = self.heavy.is_heavy(h.user_id)
-        if keep(h.user_id, h.event_id, rate, hv):
+        if keep(h.user_id, h.event_id, rate, hv, self.salt):
             yield lane, raw, rate, hv
 
     def process_broadcast_element(self, value, ctx):
@@ -96,7 +99,7 @@ def merge(a, b):
     return a[0], max(a[1], b[1]), a[2] + b[2], a[3] + b[3], a[4] + b[4], max(a[5], b[5])
 
 
-def build(env: StreamExecutionEnvironment, prefix: str = "") -> None:
+def build(env: StreamExecutionEnvironment, prefix: str = "", salt: str = "") -> None:
     group = "flink-main" if not prefix else f"flink-{prefix.rstrip('.')}"
     t_env = StreamTableEnvironment.create(env)
     setup(t_env)
@@ -104,7 +107,7 @@ def build(env: StreamExecutionEnvironment, prefix: str = "") -> None:
     cart = event_source(t_env, BOOTSTRAP, f"{prefix}events.cart", group, "src_cart").map(lambda v: ("cart", v))
     control = control_source(env, BOOTSTRAP, group + "-control").broadcast(RATES)
 
-    kept = view.union(cart).connect(control).process(SheddingFilter()).map(ToRecord())
+    kept = view.union(cart).connect(control).process(SheddingFilter(salt)).map(ToRecord())
 
     minute = Time.minutes(1)
     partial = kept.key_by(lambda r: r[0]).window(TumblingEventTimeWindows.of(minute)).reduce(merge)
@@ -126,5 +129,7 @@ if __name__ == "__main__":
     import sys
     env = StreamExecutionEnvironment.get_execution_environment()
     env.enable_checkpointing(int(os.environ.get("CHECKPOINT_MS", "10000")))
-    build(env, prefix=sys.argv[1] if len(sys.argv) > 1 else "")
+    # 인수: [1] 토픽 앞머리(수면 재생은 "replay."), [2] 사용자 해시 소금 (독립 반복용, ADR-0022)
+    build(env, prefix=sys.argv[1] if len(sys.argv) > 1 else "",
+          salt=sys.argv[2] if len(sys.argv) > 2 else "")
     env.execute("databrain-main")
