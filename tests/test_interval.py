@@ -6,7 +6,8 @@
 import pytest
 
 from databrain.sampling.hashing import keep
-from databrain.sampling.interval import ClusterIndex, interval, variance_part
+from databrain.sampling.interval import (ClusterIndex, SpanFactor, interval,
+                                          variance_part)
 
 CELL = "view|electronics.smartphone"
 
@@ -114,3 +115,76 @@ def test_naive_binomial_interval_is_too_narrow():
         iv = interval(est, naive_var)
         hit += iv.lo <= truth <= iv.hi
     assert hit / 800 < 0.80, f"단순 분산 적중률 {hit / 800:.3f} (너무 높으면 이 테스트가 의미 없음)"
+
+
+# ---------- 여러 분을 묶어 볼 때의 보정 (ADR-0015 결정 3, ADR-0018, ADR-0020 이후)
+from databrain.sampling.interval import interval_over_span, span_factor  # noqa: E402
+
+
+def multi_minute_cell(users_per_minute, minutes, rate, salt, heavy_users=frozenset()):
+    """여러 분에 걸친 한 칸을 거른다. 반환: (추정치, 칸별 흔들림 합, 실제값, 사용자별 ΣA², 칸별 ΣA² 합).
+
+    핵심: `keep()`은 분과 무관하게 사용자 해시 하나로 판단하므로 **한 사용자는 모든 분에서
+    함께 들어오거나 함께 빠진다.** 그래서 분마다 따로 센 흔들림을 더하면 분산을 작게 본다.
+    """
+    ci = ClusterIndex(keep_windows=minutes + 2)
+    est = var = 0.0
+    truth = 0
+    cell_sq = user_sq = 0
+    for u, per_min in users_per_minute.items():
+        uid = f"{u}@{salt}"
+        hv = u in heavy_users
+        total_for_user = 0
+        for m in range(minutes):
+            cell_sq += per_min * per_min            # 칸(분) 안에서 센 A²
+            total_for_user += per_min
+            for e in range(per_min):
+                truth += 1
+                if not keep(uid, f"{m}-{e}", rate, heavy=hv):
+                    continue
+                idx = ci.next(uid, CELL, m * 60_000, rate, hv)
+                est += 1.0 / rate
+                var += variance_part(rate, idx)
+        user_sq += total_for_user * total_for_user  # 구간 전체에 걸친 A²
+    return est, var, truth, user_sq, cell_sq
+
+
+def test_span_factor_matches_measured_shape():
+    """사용자가 매 분 같은 수를 보면 걸침 배수는 분 수와 같다 (A가 m배 → A²가 m²배, 칸 합은 m배)."""
+    users = {f"u{i}": 3 for i in range(50)}
+    _, _, _, user_sq, cell_sq = multi_minute_cell(users, 10, 1.0, 0)
+    f = span_factor(cell_sq, user_sq, 10)
+    assert f.factor == pytest.approx(10.0, rel=1e-6)
+    assert f.window_minutes == 10
+
+
+def test_span_factor_refuses_shrinking():
+    with pytest.raises(ValueError):
+        SpanFactor(window_minutes=5, factor=0.9)
+    assert span_factor(100.0, 50.0, 5).factor == 1.0      # 1.0 아래로는 깎지 않는다
+
+
+@pytest.mark.parametrize("rate", [0.5, 0.2, 0.1])
+def test_span_correction_fixes_coverage(rate):
+    """보정 없이 묶으면 적중률이 떨어지고, 걸침 배수를 곱하면 돌아온다."""
+    users = {f"u{i}": 1 + (i % 5) for i in range(200)}
+    minutes, trials = 10, 500
+    hit_raw = hit_fixed = 0
+    for t in range(trials):
+        est, var, truth, user_sq, cell_sq = multi_minute_cell(users, minutes, rate, t)
+        f = span_factor(cell_sq, user_sq, minutes)
+        iv_raw = interval(est, var)
+        iv_fix = interval_over_span(est, var, f)
+        hit_raw += iv_raw.lo <= truth <= iv_raw.hi
+        hit_fixed += iv_fix.lo <= truth <= iv_fix.hi
+    raw, fixed = hit_raw / trials, hit_fixed / trials
+    assert raw < 0.80, f"보정 없이도 적중률 {raw:.3f} → 이 테스트가 의미 없음"
+    assert 0.90 <= fixed <= 0.995, f"보정 후 적중률 {fixed:.3f} (보정 전 {raw:.3f})"
+    assert fixed > raw + 0.10
+
+
+def test_one_minute_needs_no_correction():
+    """1분 단위에서는 걸침이 거의 없다 (실측 1.01배). 보정해도 거의 같아야 한다."""
+    users = {f"u{i}": 1 + (i % 5) for i in range(200)}
+    _, _, _, user_sq, cell_sq = multi_minute_cell(users, 1, 0.1, 0)
+    assert span_factor(cell_sq, user_sq, 1).factor == pytest.approx(1.0, rel=1e-9)

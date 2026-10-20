@@ -119,3 +119,64 @@ class ClusterIndex:
         cut = self._max_minute - self.keep_windows * 60_000
         if any(k[0] < cut for k in self._n):
             self._n = {k: v for k, v in self._n.items() if k[0] >= cut}
+
+
+# ---------------------------------------------------------------------------
+# 집계 구간을 넓힐 때의 보정 (2026-10-20, ADR-0015 결정 3 / ADR-0018)
+#
+# 칸(범주, 1분)마다 모아 둔 흔들림 합을 **그냥 더하면 분산을 과소평가한다.**
+# `keep()`은 `unit_hash("u:" + user_id)` 하나로만 판단하므로(분과 무관) 한 사용자의 이벤트는
+# 집계 구간 전체에 걸쳐 **묶음 하나**다. 칸 안에서만 센 A² 는 그 걸침을 놓친다.
+#
+# 11/17 14:00~14:30 조회로 실측한 과소평가 배수 (`Σ A²` 기준):
+#   | 집계 구간 | ΣA² 배수 | sd 과소평가 |
+#   | 1분  | 1.02 | 1.01배  ← 1분은 보정이 필요 없다 |
+#   | 5분  | 2.82 | 1.68배 |
+#   | 15분 | 5.50 | 2.34배 |
+#   | 30분 | 7.94 | 2.82배 |
+#
+# 그래서 ADR-0015는 '화면 기본 단위는 1분'으로 정했다. 더 넓게 볼 때는 보정이 필요하다.
+#
+# ## 보정에 쓰는 재료는 밤의 확정값에서 나온다
+# 수면 재생 1단계는 보관본을 전량 재계산한다 (ADR-0014). 그때는 **모든 이벤트를 보므로**
+# 구간 길이별 `Σ A²`를 정확히 낼 수 있다. 그 값을 '모양'으로 저장해 두고, 다음 날 추정에 쓴다.
+#
+# 오늘의 구간 분산 ≈ (오늘 칸별 흔들림 합) × (어제 재어 둔 걸침 배수)
+#
+# 걸침 배수는 트래픽 모양에 달린 값이라 하루 단위로는 크게 변하지 않을 것으로 **추측**한다.
+# 매일 밤 다시 재므로 틀려도 다음 날 고쳐진다.
+
+
+@dataclass(frozen=True)
+class SpanFactor:
+    """집계 구간을 넓힐 때 흔들림 합에 곱할 배수 (밤의 확정값에서 잰다)."""
+    window_minutes: int
+    factor: float          # (사용자별 ΣA²) / (칸별 ΣA² 합). 1.0이면 보정이 필요 없다
+    measured_on: str = ""  # 어느 날 자료로 재었나
+
+    def __post_init__(self) -> None:
+        if self.window_minutes < 1:
+            raise ValueError("window_minutes는 1 이상")
+        if self.factor < 1.0:
+            raise ValueError("factor는 1.0보다 작을 수 없다 (묶음을 합치면 분산은 커지기만 한다)")
+
+
+def span_factor(cell_sum_sq: float, user_sum_sq: float, window_minutes: int,
+                measured_on: str = "") -> SpanFactor:
+    """확정값에서 잰 두 제곱합으로 배수를 만든다.
+
+    cell_sum_sq: 칸(범주, 1분)마다 사용자별로 센 A² 의 총합
+    user_sum_sq: 묶음(사용자, 집계 구간)으로 센 A² 의 총합
+    """
+    if cell_sum_sq <= 0:
+        raise ValueError("cell_sum_sq는 0보다 커야 함")
+    return SpanFactor(window_minutes, max(1.0, user_sum_sq / cell_sum_sq), measured_on)
+
+
+def interval_over_span(est: float, var_sum: float, factor: SpanFactor, z: float = Z95) -> Interval:
+    """여러 분을 묶어 볼 때의 오차 범위. 칸별 흔들림 합에 걸침 배수를 곱한다.
+
+    `interval(est, var_sum)`을 그대로 쓰면 1분 단위에서만 맞다 (실측 과소평가 1.01배).
+    30분으로 묶으면 sd를 2.82배 작게 봐서, 멀쩡한 추정이 '3.6 sd 벗어남'으로 보인다 (ADR-0018).
+    """
+    return interval(est, var_sum * factor.factor, z)
