@@ -360,16 +360,23 @@ def rate_windows(rows: list[Decision], window_s: float = 20.0,
         else:
             read = arrivals - (bl_b - bl_a)
         rates = tuple(effective_rate(rows[k]) for k in range(i, j))
-        # 꽉 찼는지는 '쌓인 채 못 읽고 남은 양'으로 본다: 그 초의 밀림 - 그 초에 들어온 양.
-        # 밀림 값만 보면 안 된다. 기록된 밀림에는 그 초의 유입이 이미 들어 있어서,
-        # 매초 큐를 다 비우는 한가한 하루도 '밀림 = 유입'이 되어 꽉 찬 것처럼 보인다
-        # (2026-10-19: 한가한 가짜 하루에서 처리 능력 대신 유입 속도 505를 돌려줬다)
+        # 꽉 찼는지는 '쌓인 채 못 읽고 남은 양'으로 본다:
+        #   남은 양 = 그 초의 밀림 − 소스가 앞서 읽은 양(이동 중) − 그 초에 들어온 양
+        #
+        # 두 번 틀렸다.
+        # 1) 밀림 값만 보면 안 된다 (2026-10-19). 기록된 밀림에는 그 초의 유입이 이미 들어 있어서,
+        #    매초 큐를 다 비우는 한가한 하루도 '밀림 = 유입'이 되어 꽉 찬 것처럼 보였다
+        # 2) **이동 중인 양도 빼야 한다** (2026-10-20, ADR-0023). `raw_backlog`는
+        #    `끝 위치 − 처리 위치 + 이동 중`이라 소스가 앞서 읽은 양(실측 중앙 310~391건)이 섞여 있다.
+        #    그걸 안 빼면 서 있는 '밀림' 중앙값이 376~596으로 보이지만, 빼면 **0**이다.
+        #    즉 꽉 찼다고 본 창의 대부분이 실제로는 유입을 따라가고 있을 뿐이었다
         leftovers = []
         for k in range(i, j + 1):
             inflow = (max(rows[k].in_cart_eps, 0.0) + max(rows[k].in_view_eps, 0.0)) * (
                 rows[k].at_s - rows[k - 1].at_s if k > 0 else 1.0)
             bl = max(0.0, rows[k].backlog_cart) + max(0.0, rows[k].backlog_view)
-            leftovers.append(bl - inflow)
+            moving = max(0.0, rows[k].moving_cart) + max(0.0, rows[k].moving_view)
+            leftovers.append(bl - moving - inflow)
         if read > 0 and rates:
             out.append(RateWindow(a.at_s, j - i, read, rates, min(leftovers)))
         i = j

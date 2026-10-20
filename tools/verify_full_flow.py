@@ -199,6 +199,15 @@ def accuracy(day: str = "data/sub/ctl30") -> dict:
            "총량 95% 반폭(하한 추정)": round(half),
            "총량 반폭%(하한 추정)": round(half / t_all * 100, 2) if t_all else None,
            "벗어난 정도(하한 sd 기준 배)": round(abs(dev) / (half / Z95), 2) if half > 0 else None}
+    # 신선도: 이벤트가 일어난 시각과 화면에 보이기까지의 차이 (목표 p99 5초).
+    # 처리 능력을 잘못 알면 가장 먼저 여기가 나빠진다 (ADR-0002: 50% 과대추정 → 0.9~4.3초)
+    fr = ch("SELECT round(quantile(0.5)(max_fresh_ms)), round(quantile(0.99)(max_fresh_ms)), "
+            "max(max_fresh_ms) FROM databrain.agg_minute FINAL").split("	")
+    if len(fr) == 3:
+        out["신선도 중앙(초)"] = round(float(fr[0]) / 1000, 2)
+        out["신선도 p99(초)"] = round(float(fr[1]) / 1000, 2)
+        out["신선도 최대(초)"] = round(float(fr[2]) / 1000, 2)
+
     # 분마다 '표본에 하나도 안 걸린 범주'가 몇 개인지 (ADR-0018 결정 3)
     per_min: dict[int, list[int]] = {}
     for k in want:
