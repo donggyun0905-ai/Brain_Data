@@ -1,6 +1,6 @@
 <component name="ProjectRunConfigurationManager">
   <configuration default="false" name="시뮬레이션 3: 샘플링 비교" type="PythonConfigurationType" factoryName="Python">
-    <module name="data-brain" />
+    <module name="databrain" />
     <option name="ENV_FILES" value="" />
     <option name="INTERPRETER_OPTIONS" value="" />
     <option name="PARENT_ENVS" value="true" />
@@ -13,6 +13,8 @@
     <option name="IS_MODULE_SDK" value="true" />
     <option name="ADD_CONTENT_ROOTS" value="true" />
     <option name="ADD_SOURCE_ROOTS" value="true" />
+    <option name="DEBUG_JUST_MY_CODE" value="true" />
+    <option name="RUN_TOOL" value="" />
     <option name="SCRIPT_NAME" value="$PROJECT_DIR$/sim/compare_sampling.py" />
     <option name="PARAMETERS" value="3" />
     <option name="SHOW_COMMAND_LINE" value="false" />
