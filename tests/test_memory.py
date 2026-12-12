@@ -38,6 +38,10 @@ def test_ai_text_is_not_user_fact():
     assert judge("날씨 어때?", "기억해 둘게요, 항상 알려드릴게요").kind == "casual"
 
 
+def test_reasons_have_no_duplicates():
+    assert judge("나 땅콩 알레르기 있어").reasons.count("user_fact") == 1
+
+
 def test_multiple_signals_raise_score():
     assert judge("앞으로는 이렇게 하기로 했어, 기억해").score == 1.0
 

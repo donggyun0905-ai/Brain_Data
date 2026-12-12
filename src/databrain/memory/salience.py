@@ -58,7 +58,7 @@ def judge(user_text: str, ai_text: str = "") -> Salience:
     reasons: list[str] = []
     score = 0.0
     for name, w, pat in _RULES:
-        if pat.search(text):
+        if pat.search(text) and name not in reasons:     # 같은 이름의 규칙이 여럿이어도 한 번만
             reasons.append(name)
             score = max(score, w)
     if len(reasons) >= 2:                        # 여러 신호가 겹치면 조금 올린다
