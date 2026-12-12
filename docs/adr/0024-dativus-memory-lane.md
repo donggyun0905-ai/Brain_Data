@@ -49,6 +49,11 @@ Data Brain의 목표는 사람 뇌처럼 "무엇을 볼지 고르고, 밤에 정
   쇼핑 레인과 버전 번호가 섞이지 않게 별도 토픽 `control.memory`(compact)에 낸다.
   core 비중 0.2와 처리 능력은 추측값이며 실측으로 고친다. 제어기에 `--memory-capacity`를 주지 않으면 꺼져 있다
 
+## PC 시험에서 고친 것 (2026-12-12)
+- memory_job live의 시작 위치를 `committed_offsets(EARLIEST)`로. earliest면 다시 제출할 때 처음부터 읽어
+  이미 통합한 턴이 'new'로 덮어써지고 밤에 또 통합됐다 (장기 기억 9 → 14개로 중복)
+- salience에 user_fact 규칙 추가 (키워·다녀·준비 중·못 먹어·알레르기 등 사용자 생활 사실)
+
 ## 다음 단계
 1. 실제 Kafka·Flink·ClickHouse·Dativus를 띄워 끝까지 한 번 흘려 보기. 그 뒤 Dativus `MEMORY_CONSOLIDATION=sleep` 전환
 2. 기억 경로 처리 능력과 core 비중 실측

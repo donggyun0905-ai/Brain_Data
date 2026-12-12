@@ -25,8 +25,8 @@ import json
 from pyflink.common import Types, WatermarkStrategy
 from pyflink.common.serialization import SimpleStringSchema
 from pyflink.datastream import StreamExecutionEnvironment
-from pyflink.datastream.connectors.kafka import (KafkaOffsetsInitializer, KafkaRecordSerializationSchema,
-                                                 KafkaSink, KafkaSource)
+from pyflink.datastream.connectors.kafka import (KafkaOffsetResetStrategy, KafkaOffsetsInitializer,
+                                                 KafkaRecordSerializationSchema, KafkaSink, KafkaSource)
 from pyflink.datastream.functions import BroadcastProcessFunction
 from pyflink.datastream.state import MapStateDescriptor
 
@@ -67,7 +67,10 @@ def sink():
 
 def build_live(env):
     src = (KafkaSource.builder().set_bootstrap_servers(BOOTSTRAP).set_topics("dativus.episodes")
-           .set_group_id("flink-memory").set_starting_offsets(KafkaOffsetsInitializer.earliest())
+           .set_group_id("flink-memory")
+           # 다시 제출해도 이어서 읽는다. earliest면 처음부터 다시 읽어 이미 통합한 턴이 ClickHouse에서
+           # 'new'로 덮어써지고 밤에 또 통합된다 (2026-12-12 PC 시험에서 발견). 커밋이 없을 때만 처음부터
+           .set_starting_offsets(KafkaOffsetsInitializer.committed_offsets(KafkaOffsetResetStrategy.EARLIEST))
            .set_value_only_deserializer(SimpleStringSchema())
            .set_property("commit.offsets.on.checkpoint", "true").build())   # 제어기가 밀림을 읽을 수 있게
     ctl = (KafkaSource.builder().set_bootstrap_servers(BOOTSTRAP).set_topics("control.memory")
