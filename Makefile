@@ -1,4 +1,4 @@
-.PHONY: test sim up-core up-batch down topics prepare replay
+.PHONY: test sim up-core up-batch down topics prepare replay sleep-memory
 
 test:            ## 단위 테스트 (브로커 불필요)
 	python -m pytest -q
@@ -20,3 +20,6 @@ prepare:         ## REES46 CSV → 시간순 Parquet (예: make prepare SRC=data
 
 replay:          ## 하루치 재생 (예: make replay DAY=data/parquet/2019-10/day=2019-10-01 SPEED=100)
 	docker compose run --rm replayer $(DAY) --speed $(SPEED)
+
+sleep-memory:    ## 대화 기억 수면 재생 (BRAIN_SERVICE_TOKEN 필요, 예: make sleep-memory HOURS=24)
+	python -m databrain.memory.sleep_main --hours $(or $(HOURS),24)

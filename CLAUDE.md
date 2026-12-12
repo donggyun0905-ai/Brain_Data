@@ -51,6 +51,8 @@ src/databrain/
   flink_jobs/memory_job.py Dativus 대화 기억 경로 (뼈대, ADR-0007)
   memory/salience.py      기억할 가치 판단 core/casual (순수 함수, 테스트 있음)
   memory/route.py         대화 턴 → 기억 레코드 (core 항상, casual 혼합 샘플링)
+  memory/sleep.py         수면 재생: 장기 기억으로 옮길 턴 고르기 (순수 함수, 테스트 있음)
+  memory/sleep_main.py    밤 배치: ClickHouse → Dativus 통합 API → status='consolidated'
 sim/                      사전 검증 시뮬레이션 3종
 infra/                    Docker, Kafka 토픽, ClickHouse, Prometheus
 docs/adr/                 기술 결정 기록

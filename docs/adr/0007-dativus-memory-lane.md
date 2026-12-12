@@ -30,7 +30,15 @@ Data Brain의 목표는 사람 뇌처럼 "무엇을 볼지 고르고, 밤에 정
   실제 대화에서 적중률을 재서 고친다. LLM 판단으로 바꿔도 입력·출력 형식은 유지한다
 - casual 통과 비율은 지금 Flink 작업 인자로 고정한다. 다음 단계에서 control.rates 브로드캐스트에 대화 레인을 추가한다
 
+## 대화 기억 수면 재생 (2026-12-12 추가)
+- `memory/sleep_main.py`가 밤마다 `memory_episodes`(status='new')를 읽어 워크스페이스별로
+  core 전부 + 가중치 큰 casual 순으로 최대 200턴(추측값)을 골라 Dativus `POST /api/v1/memory/consolidate`로 보낸다
+- 성공한 워크스페이스의 고른 턴만 status='consolidated'로 덮어쓴다. 실패하면 그대로 두어 다음 밤에 재시도
+- 인증은 공유 비밀 `BRAIN_SERVICE_TOKEN` (헤더 `X-Brain-Token`)
+- 쇼핑 경로의 수면 재생(설계 원칙 8, Parquet → `replay.` 토픽)과 달리 처리 능력 모델이 아니라 기억 내용을 정리하므로
+  ClickHouse를 직접 읽는다. 걸러진 casual 턴을 되살리는 재생은 아직 하지 않는다
+
 ## 다음 단계
-1. 수면 재생: 밤마다 그날 `memory_episodes`(core + 가중치 높은 casual)를 Dativus 장기 기억 통합으로 보내고 status를 'consolidated'로 바꾼다.
-   Dativus는 `MEMORY_CONSOLIDATION=sleep`으로 낮 동안의 즉시 통합을 끈다
-2. 제어기에 대화 레인 추가
+1. 실제 Kafka·ClickHouse·Dativus를 띄워 끝까지 한 번 흘려 보기. 그 뒤 Dativus `MEMORY_CONSOLIDATION=sleep` 전환
+2. 걸러진 casual 턴 재생: `replay.dativus.episodes`를 비율 1.0으로 다시 판단
+3. 제어기에 대화 레인 추가

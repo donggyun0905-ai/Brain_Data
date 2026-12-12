@@ -70,3 +70,63 @@ def test_unknown_schema_version_rejected():
     raw = wire.encode("ws", "e", 0, {"v": 99, "user": "x"})
     with pytest.raises(ValueError):
         route(raw, rate=1.0)
+
+
+# ---------- 수면 재생 (기억 통합)
+import json as _json
+
+from databrain.memory import sleep_main
+from databrain.memory.sleep import mark_consolidated, select, to_request
+
+
+def _row(ws, eid, kind="casual", weight=1.0, ts=0, status="new"):
+    return {"workspace_id": ws, "event_id": eid, "kind": kind, "weight": weight, "ts_ms": ts,
+            "score": 0.7 if kind == "core" else 0.0, "user_text": f"u-{eid}", "ai_text": f"a-{eid}",
+            "at": "2026-12-12 10:00:00.000", "status": status, "inserted_at": "2026-12-12 10:00:01"}
+
+
+def test_select_keeps_all_core_then_heaviest_casual_in_time_order():
+    rows = [_row("w", "c1", ts=5), _row("w", "k1", "core", ts=3), _row("w", "c2", weight=4.0, ts=1),
+            _row("w", "c3", weight=2.0, ts=2), _row("w", "done", "core", status="consolidated")]
+    picked = select(rows, limit=3)["w"]
+    assert [r["event_id"] for r in picked] == ["c2", "c3", "k1"]      # core + 가중치 큰 casual 2개, 시간순
+
+
+def test_select_groups_by_workspace():
+    out = select([_row("a", "1"), _row("b", "2"), _row("a", "3")])
+    assert sorted(out) == ["a", "b"] and len(out["a"]) == 2
+
+
+def test_request_and_mark():
+    req = to_request("w", [_row("w", "k1", "core", ts=9)])
+    assert req["episodes"][0] == {"event_id": "k1", "ts_ms": 9, "kind": "core", "score": 0.7,
+                                  "user": "u-k1", "ai": "a-k1"}
+    marked = mark_consolidated([_row("w", "k1")])[0]
+    assert marked["status"] == "consolidated" and "inserted_at" not in marked and "ts_ms" not in marked
+
+
+class FakeHttp:
+    def __init__(self, rows, fail_ws=()):
+        self.rows, self.fail_ws, self.inserts, self.calls = rows, set(fail_ws), [], []
+
+    def __call__(self, url, data, headers):
+        self.calls.append((url, headers))
+        if "/api/v1/memory/consolidate" in url:
+            ws = _json.loads(data)["workspace_id"]
+            if ws in self.fail_ws:
+                raise OSError("dativus down")
+            return _json.dumps({"facts": 2}).encode()
+        if data is None:                                   # SELECT
+            return "\n".join(_json.dumps(r) for r in self.rows).encode()
+        self.inserts.extend(_json.loads(l) for l in data.decode().splitlines())
+        return b""
+
+
+def test_run_marks_only_successful_workspaces():
+    http = FakeHttp([_row("ok", "1", "core"), _row("ok", "2"), _row("bad", "3")], fail_ws={"bad"})
+    s = sleep_main.run("http://ch", "http://dati", "secret", http=http)
+    assert s == {"workspaces": 1, "turns": 2, "facts": 2, "failed": ["bad"]}
+    assert {r["event_id"] for r in http.inserts} == {"1", "2"}
+    assert all(r["status"] == "consolidated" for r in http.inserts)
+    consolidate_headers = [h for u, h in http.calls if "consolidate" in u]
+    assert all(h["X-Brain-Token"] == "secret" for h in consolidate_headers)
