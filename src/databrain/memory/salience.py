@@ -9,6 +9,7 @@
 - decision   : 결정·방향 ("~하기로 했어", "결정했다")
 - correction : 정정 ("그게 아니라", "틀렸어") — 잘못 기억한 것을 고칠 기회
 - identity   : 사용자 자신에 대한 사실 ("내 이름은", "나는 ~ 개발자야")
+- user_fact  : 사용자 생활 사실 ("나는 고양이를 키워", "취업 준비 중이야")
 - remember   : 명시적 요청 ("기억해줘")
 
 지금은 규칙 기반이다. LLM 판단으로 바꿀 때도 이 함수의 입력·출력 형식은 유지한다.
@@ -30,6 +31,10 @@ _RULES: list[tuple[str, float, re.Pattern]] = [
         r"(좋아해|싫어해|선호|싫어|좋아)\b|앞으로(는)?\s|항상\s|매번\s|웬만하면|i (prefer|like|hate|love)|always\s|from now on",
         re.I)),
     ("identity", 0.7, re.compile(r"내\s*이름은|저는\s*\S+\s*(입니다|이에요|예요)|나는\s*\S+\s*(이야|야)\b|my name is|i'?m a\s", re.I)),
+    # 사용자 자신의 생활 사실 ("나는 고양이를 키워", "데이터 엔지니어로 취업 준비 중이야", 2026-12-12 PC 시험에서 놓침)
+    ("user_fact", 0.7, re.compile(
+        r"(나는|저는|난|전|내가|제가)\s.*(키워|키우|살아|살고|다녀|다니|일해|일하|근무|준비\s*중|전공|공부\s*중|공부하고|하고\s*있어)"
+        r"|i (have|own|live|work|study)\s", re.I)),
 ]
 
 _GREETING = re.compile(r"^\s*(안녕|하이|ㅎㅇ|고마워|감사|ㅋ+|ㅎ+|ok|okay|thanks?|hi|hello)\W*\s*$", re.I)

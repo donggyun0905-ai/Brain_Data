@@ -14,6 +14,8 @@ from databrain.memory.salience import judge
     ("앞으로는 답을 짧게 해줘", "preference"),
     ("내 이름은 동균이야", "identity"),
     ("I prefer TypeScript over JavaScript", "preference"),
+    ("나는 고양이를 키워", "user_fact"),
+    ("나는 데이터 엔지니어로 취업 준비 중이야", "user_fact"),
 ])
 def test_core_memories(text, reason):
     s = judge(text)
