@@ -7,8 +7,8 @@
 - **설계 원칙과 작업 규칙**: `CLAUDE.md`
 - **1주차 세부 체크리스트**: `docs/week1.md`
 
-- 마지막 갱신: 2026-10-19
-- 작업 브랜치: `chore/dev-setup` (아직 main에 합치지 않음)
+- 마지막 갱신: 2026-12-12 (Dativus 연결, `docs/devlog/2026-12-12.md`)
+- 작업 브랜치: `chore/dev-setup`은 2026-12-12 main에 합침. Dativus 연결은 `feat/dativus-memory` (PR #1)
 - 일정상 위치: 1단계 (환경·재생기·데이터 준비, ~11/8). 앞당겨 Flink·제어기·샘플링 검증까지 끝냄
 
 ---

@@ -7,6 +7,11 @@
 - 목표: 대기업 데이터 엔지니어 취업용 포트폴리오. 2026-10-19 ~ 2027-03-28, 1인 진행
 - 사용자는 실무 도구를 익히는 단계. 설명은 한국어로, 처음 보는 사람도 이해할 수 있게 한다
 
+## Dativus 연결 (2026-12-12, ADR-0024)
+쇼핑 로그는 구조를 시험·학습시키기 위한 데이터다. 실제 입력은 Dativus(멀티 에이전트 챗봇)의 대화이며,
+이 레포는 AI의 "주의와 기억 정리"를 맡는다. 레포는 따로 두고 `dativus.episodes` 토픽으로 연결한다.
+PC 연결 시험(2026-12-12)에서 대화 → Kafka → Flink → ClickHouse → 밤 정리 → Dativus Neo4j 한 바퀴를 확인했다.
+
 ## 한 줄 요약
 트래픽이 폭증하면 덜 중요한 데이터를 스스로 골라 덜 보고(예측형 제어기 + 혼합 샘플링),
 매일 밤 그날 폭증 구간을 원래 속도로 재생해 처리 능력 모델을 고치는(수면 재생) 실시간 파이프라인.
@@ -89,7 +94,8 @@ src/databrain/
   sampling/interval.py    오차 범위 (묶음 추출 분산, 더해지는 형태. ADR-0015)
   controller/rate_model.py 예측형 비율 계산 (순수 함수, 테스트 있음)
   controller/lag.py       밀림·유입 속도 계산, Flink REST 처리 위치, 추측 항법
-  controller/main.py      1초 제어 루프
+  controller/main.py      1초 제어 루프 (--memory-capacity를 주면 대화 기억 레인도)
+  controller/memory_rate.py 대화 기억 레인 casual 비율 계산 (순수 함수, 테스트 있음. ADR-0024)
   replayer/prepare.py     REES46 CSV → 시간순 Parquet (DuckDB)
   replayer/schedule.py    배속·폭증 시간표
   replayer/faults.py      중복·지연 주입 + 정답 기록
@@ -97,6 +103,12 @@ src/databrain/
   sleep/fit.py            그날 기록에서 처리 능력·거르기 비용 되찾기 (순수 함수, 테스트 있음. ADR-0014)
   flink_jobs/main_job.py  장바구니·조회 경로 (뼈대, 11월 실행 검증)
   flink_jobs/vital_job.py 구매 경로 (뼈대)
+  flink_jobs/memory_job.py Dativus 대화 기억 경로 (live / rescue, ADR-0024)
+  memory/salience.py      기억할 가치 판단 core/casual (순수 함수, 테스트 있음)
+  memory/route.py         대화 턴 → 기억 레코드 (core 항상, casual 혼합 샘플링)
+  memory/sleep.py         대화 기억 수면 재생: 장기 기억으로 옮길 턴 고르기 (순수 함수, 테스트 있음)
+  memory/sleep_main.py    밤 배치: ClickHouse → Dativus 통합 API → status='consolidated'
+                          (밤 순서는 make memory-night: memory_job rescue → sleep_main)
 sim/                      사전 검증 시뮬레이션 (제어기 신호 비교 compare_lag_signals.py 포함)
 tools/                    실제 스택 측정 도구 (밀림 신호, 제어기 비교, 상위 사용자 기준, ClickHouse 대조, H2 실측)
 infra/                    Docker, Kafka 토픽, ClickHouse, Prometheus

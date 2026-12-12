@@ -22,10 +22,12 @@ import time
 from dataclasses import replace
 
 from databrain.controller.lag import FlinkProgressReader, KafkaLagReader, backlog, dead_reckon, in_rate
+from databrain.controller.memory_rate import MemoryModel, MemoryRate, compute_memory_rate
 from databrain.controller.rate_model import CapacityModel, Rates, compute_rates
 
 TOPIC_CART, TOPIC_VIEW = "events.cart", "events.view"
 TOPIC_CONTROL, TOPIC_DECISIONS = "control.rates", "log.decisions"
+TOPIC_EPISODES, TOPIC_CONTROL_MEMORY = "dativus.episodes", "control.memory"     # 대화 기억 레인 (ADR-0024)
 
 
 class CommitAge:
@@ -55,6 +57,9 @@ def main() -> None:  # pragma: no cover - 실제 브로커 필요
                     help="REST 값이 평균 몇 초 묵었나 (metrics.fetcher.update-interval 1초의 절반)")
     ap.add_argument("--commit-delay", type=float, default=2.0,
                     help="커밋이 보일 때 이미 묵은 시간 (PC 실측 체크포인트 평균 0.8~2.7초)")
+    ap.add_argument("--memory-capacity", type=float, default=0.0,
+                    help="대화 기억 경로 처리 능력 (턴/초). 0이면 기억 레인을 제어하지 않는다")
+    ap.add_argument("--memory-group", default="flink-memory")
     args = ap.parse_args()
 
     from confluent_kafka import Producer
@@ -68,6 +73,10 @@ def main() -> None:  # pragma: no cover - 실제 브로커 필요
     rates = Rates(version=int(time.time() * 1000))
     prev = {t: None for t in topics}
     commit_age = CommitAge(args.commit_delay)
+    # 대화 기억 레인: 커밋 위치로 밀림을 읽는다 (대화량이 적어 Flink REST 처리 위치까지는 쓰지 않음, ADR-0024)
+    mem_reader = KafkaLagReader(args.bootstrap, args.memory_group) if args.memory_capacity > 0 else None
+    mem_model = MemoryModel(capacity_tps=args.memory_capacity) if mem_reader else None
+    mem_rate, mem_prev = MemoryRate(version=int(time.time() * 1000)), None   # 버전은 시작 시각부터 (위와 같은 이유)
 
     while True:
         now = time.time()
@@ -108,6 +117,14 @@ def main() -> None:  # pragma: no cover - 실제 브로커 필요
             "moving_cart": mov[TOPIC_CART], "moving_view": mov[TOPIC_VIEW],
             "signal": source, "age_s": round(age, 2),
             "cart": new.cart, "view": new.view, "version": new.version}).encode())
+        if mem_reader is not None:
+            ms = mem_reader.snapshot(TOPIC_EPISODES, now)
+            mtps, mb = in_rate(mem_prev, ms), backlog(ms)
+            mnew = compute_memory_rate(mem_model, mtps, mb, mem_rate)
+            if mnew.version != mem_rate.version:
+                producer.produce(TOPIC_CONTROL_MEMORY, key=b"memory", value=json.dumps(
+                    {"version": mnew.version, "casual": mnew.casual, "at_ms": int(now * 1000)}).encode())
+            mem_rate, mem_prev = mnew, ms
         producer.poll(0)
         rates, prev = new, snaps
         time.sleep(max(0.0, args.period - (time.time() - now)))

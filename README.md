@@ -15,6 +15,18 @@
      수면 재생: 밤마다 폭증 구간을 원래 속도로 다시 보내 처리 능력 모델을 고침
 ```
 
+## Dativus 연결
+
+쇼핑 로그는 구조를 시험하기 위한 데이터이고, 실제 입력은 멀티 에이전트 챗봇 [Dativus](https://github.com/donggyun0905-ai/Dativus)의 대화다.
+
+```
+Dativus 대화 턴 ─▶ dativus.episodes ─▶ memory_job (핵심 기억은 항상, 일반 대화는 샘플링)
+                                        ─▶ memory.episodes ─▶ ClickHouse memory_episodes (단기 기억)
+                                                     밤: 수면 재생 → Dativus 장기 기억(Neo4j)
+```
+
+자세한 결정은 `docs/adr/0024-dativus-memory-lane.md`.
+
 ## 빠른 시작
 
 ```bash
