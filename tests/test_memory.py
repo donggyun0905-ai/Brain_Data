@@ -17,6 +17,9 @@ from databrain.memory.salience import judge
     ("나는 고양이를 키워", "user_fact"),
     ("나는 매운 음식을 못 먹어", "user_fact"),
     ("저는 땅콩 알레르기가 있어요", "user_fact"),
+    ("나 땅콩 알레르기 있어", "user_fact"),
+    ("땅콩 알레르기 있어", "user_fact"),
+    ("나 요즘 회사 다녀", "user_fact"),
     ("나는 데이터 엔지니어로 취업 준비 중이야", "user_fact"),
 ])
 def test_core_memories(text, reason):
