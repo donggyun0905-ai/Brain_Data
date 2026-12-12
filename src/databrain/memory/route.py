@@ -16,6 +16,7 @@ Flink 작업과 테스트가 같이 쓰도록 순수 함수로 둔다.
 """
 from __future__ import annotations
 
+import json
 import time
 
 from databrain import wire
@@ -52,3 +53,14 @@ def route(raw: str | bytes, rate: float, heavy: bool = False, now_ms: int | None
         "ai_text": body.get("ai", ""),
         "fresh_ms": now_ms - h.ingest_ms,
     }
+
+
+def newer_control(current: str | None, incoming: str) -> str | None:
+    """control.memory 신호 중 더 높은 버전만 받아들인다 (늦거나 순서가 바뀐 옛 신호 무시).
+    받아들이면 새 JSON 문자열, 아니면 None. casual 비율은 0~1로 자른다."""
+    msg = json.loads(incoming)
+    cur_v = json.loads(current)["version"] if current else -1
+    if int(msg.get("version", -1)) <= cur_v:
+        return None
+    msg["casual"] = max(0.0, min(1.0, float(msg.get("casual", 1.0))))
+    return json.dumps(msg)

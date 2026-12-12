@@ -2,12 +2,19 @@
 대화 기억 수면 재생 실행기 (밤 배치, ADR-0007).
 
     BRAIN_SERVICE_TOKEN=... python -m databrain.memory.sleep_main \\
-        --clickhouse http://localhost:8123 --dativus http://localhost:8000 --hours 24
+        --clickhouse http://localhost:8123 --dativus http://localhost:8000
+
+    python -m databrain.memory.sleep_main --print-rescue-window   # "시작ms 끝ms" (memory_job rescue용)
+
+밤 순서 (make memory-night): 걸러진 casual 되살리기(memory_job rescue) → 이 실행기.
 
 1. ClickHouse에서 최근 N시간의 status='new' 기억을 읽는다
 2. 워크스페이스별로 통합할 턴을 고른다 (sleep.select)
 3. Dativus 장기 기억 통합 API를 부른다
 4. 성공한 워크스페이스의 '고른 턴'만 status='consolidated'로 바꾼다. 실패하면 그대로 두어 다음 밤에 다시 시도한다
+5. 끝난 시각을 상태 파일에 남긴다. 다음 밤 되살리기 구간의 시작이 된다
+
+읽는 범위는 기본 6일(144시간)이다. 실패해서 'new'로 남은 턴도 다음 밤에 다시 잡히게 하려고 넉넉히 둔다.
 
 외부 패키지 없이 표준 라이브러리(urllib)로 HTTP를 쓴다. Airflow 등에서 매일 밤 실행하면 된다.
 """
@@ -21,7 +28,9 @@ import urllib.parse
 import urllib.request
 from typing import Callable
 
-from databrain.memory.sleep import DEFAULT_LIMIT, mark_consolidated, select, to_request
+from databrain.memory.sleep import DEFAULT_LIMIT, mark_consolidated, rescue_window, select, to_request
+
+DEFAULT_STATE = "data/memory_sleep_state.json"
 
 COLUMNS = ("workspace_id, event_id, user_id, agent, at, toUnixTimestamp64Milli(at) AS ts_ms, kind, score, "
            "reasons, weight, user_text, ai_text, fresh_ms, status")
@@ -70,17 +79,41 @@ def run(ch_url: str, dativus_url: str, token: str, hours: int = 24, limit: int =
     return summary
 
 
+def load_last_end(path: str) -> int | None:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return int(json.load(f)["last_end_ms"])
+    except (FileNotFoundError, KeyError, ValueError):
+        return None
+
+
+def save_last_end(path: str, end_ms: int) -> None:
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"last_end_ms": int(end_ms)}, f)
+
+
 def main() -> None:  # pragma: no cover - 실제 서버 필요
     ap = argparse.ArgumentParser()
     ap.add_argument("--clickhouse", default="http://localhost:8123")
     ap.add_argument("--dativus", default="http://localhost:8000")
-    ap.add_argument("--hours", type=int, default=24)
+    ap.add_argument("--hours", type=int, default=144)
     ap.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
+    ap.add_argument("--state", default=DEFAULT_STATE, help="지난번 수면 재생이 끝난 시각을 적는 파일")
+    ap.add_argument("--print-rescue-window", action="store_true")
     args = ap.parse_args()
+    import time
+    now_ms = int(time.time() * 1000)
+    if args.print_rescue_window:
+        start, end = rescue_window(load_last_end(args.state), now_ms)
+        print(start, end)
+        return
     token = os.environ.get("BRAIN_SERVICE_TOKEN", "")
     if not token:
         sys.exit("BRAIN_SERVICE_TOKEN 환경 변수가 필요합니다 (Dativus와 같은 값)")
-    print(json.dumps(run(args.clickhouse, args.dativus, token, args.hours, args.limit), ensure_ascii=False))
+    summary = run(args.clickhouse, args.dativus, token, args.hours, args.limit)
+    save_last_end(args.state, now_ms)
+    print(json.dumps(summary, ensure_ascii=False))
 
 
 if __name__ == "__main__":

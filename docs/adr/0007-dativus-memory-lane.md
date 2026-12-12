@@ -38,7 +38,18 @@ Data Brain의 목표는 사람 뇌처럼 "무엇을 볼지 고르고, 밤에 정
 - 쇼핑 경로의 수면 재생(설계 원칙 8, Parquet → `replay.` 토픽)과 달리 처리 능력 모델이 아니라 기억 내용을 정리하므로
   ClickHouse를 직접 읽는다. 걸러진 casual 턴을 되살리는 재생은 아직 하지 않는다
 
+## 걸러진 casual 되살리기와 제어기 대화 레인 (2026-12-12 추가)
+- 되살리기: `memory_job.py rescue <시작> <끝>`이 Kafka 7일 보관본의 `dativus.episodes`를
+  시각 기준으로 잘라(`KafkaOffsetsInitializer.timestamp`, `set_bounded`) 비율 1.0으로 다시 판단한다.
+  같은 (workspace_id, event_id)로 다시 쓰므로 ReplacingMergeTree가 덮어쓴다. 낮에 남긴 턴은 가중치가 1.0으로 고쳐진다
+- 구간 시작은 지난번 수면 재생이 끝난 시각(상태 파일). 이미 통합된 턴이 'new'로 돌아가지 않게 하려는 것이다. 최대 6일 전까지
+- 쇼핑 경로처럼 Parquet → `replay.` 토픽을 쓰지 않은 이유: 대화량이 적어 Kafka 보관본을 바로 다시 읽는 편이 단순하다.
+  7일보다 오래된 대화를 되살릴 일이 생기면 Iceberg 보관을 추가한다
+- 제어기 대화 레인: `controller/memory_rate.py`. core는 항상 통과하므로 casual 비율만 계산한다.
+  쇼핑 레인과 버전 번호가 섞이지 않게 별도 토픽 `control.memory`(compact)에 낸다.
+  core 비중 0.2와 처리 능력은 추측값이며 실측으로 고친다. 제어기에 `--memory-capacity`를 주지 않으면 꺼져 있다
+
 ## 다음 단계
-1. 실제 Kafka·ClickHouse·Dativus를 띄워 끝까지 한 번 흘려 보기. 그 뒤 Dativus `MEMORY_CONSOLIDATION=sleep` 전환
-2. 걸러진 casual 턴 재생: `replay.dativus.episodes`를 비율 1.0으로 다시 판단
-3. 제어기에 대화 레인 추가
+1. 실제 Kafka·Flink·ClickHouse·Dativus를 띄워 끝까지 한 번 흘려 보기. 그 뒤 Dativus `MEMORY_CONSOLIDATION=sleep` 전환
+2. 기억 경로 처리 능력과 core 비중 실측
+3. 수면 재생이 core 비중·처리 능력 같은 모델 값을 스스로 고치게 하기

@@ -130,3 +130,35 @@ def test_run_marks_only_successful_workspaces():
     assert all(r["status"] == "consolidated" for r in http.inserts)
     consolidate_headers = [h for u, h in http.calls if "consolidate" in u]
     assert all(h["X-Brain-Token"] == "secret" for h in consolidate_headers)
+
+
+# ---------- 걸러진 casual 되살리기, 제어 신호
+from databrain.memory.route import newer_control
+from databrain.memory.sleep import rescue_window
+
+
+def test_rescue_window_starts_at_last_sleep_and_respects_retention():
+    now = 10 * 24 * 3_600_000
+    assert rescue_window(now - 3_600_000, now) == (now - 3_600_000, now)
+    assert rescue_window(None, now) == (now - 6 * 24 * 3_600_000, now)          # 처음: 6일 전부터
+    assert rescue_window(0, now)[0] == now - 6 * 24 * 3_600_000                # 너무 오래됨: 보관 기간 안으로
+
+
+def test_rescue_rate_keeps_everything_with_unit_weight():
+    rec = route(_raw("ws-x", "z", "그냥 궁금해서"), rate=1.0)
+    assert rec is not None and rec["weight"] == 1.0
+
+
+def test_newer_control_only_accepts_higher_version_and_clips():
+    first = newer_control(None, _json.dumps({"version": 3, "casual": 0.4}))
+    assert _json.loads(first)["casual"] == 0.4
+    assert newer_control(first, _json.dumps({"version": 2, "casual": 0.9})) is None   # 옛 신호
+    clipped = newer_control(first, _json.dumps({"version": 4, "casual": 1.7}))
+    assert _json.loads(clipped)["casual"] == 1.0
+
+
+def test_state_file_roundtrip(tmp_path):
+    p = str(tmp_path / "sub" / "state.json")
+    assert sleep_main.load_last_end(p) is None
+    sleep_main.save_last_end(p, 123)
+    assert sleep_main.load_last_end(p) == 123

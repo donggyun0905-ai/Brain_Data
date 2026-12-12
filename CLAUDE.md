@@ -41,7 +41,8 @@ src/databrain/
   sampling/heavy.py       상위 사용자 판별 (Count-Min Sketch)
   controller/rate_model.py 예측형 비율 계산 (순수 함수, 테스트 있음)
   controller/lag.py       Kafka 밀림·유입 속도 계산
-  controller/main.py      1초 제어 루프
+  controller/main.py      1초 제어 루프 (--memory-capacity를 주면 대화 기억 레인도)
+  controller/memory_rate.py 대화 기억 레인 casual 비율 계산 (순수 함수, 테스트 있음)
   replayer/prepare.py     REES46 CSV → 시간순 Parquet (DuckDB)
   replayer/schedule.py    배속·폭증 시간표
   replayer/faults.py      중복·지연 주입 + 정답 기록
@@ -53,6 +54,7 @@ src/databrain/
   memory/route.py         대화 턴 → 기억 레코드 (core 항상, casual 혼합 샘플링)
   memory/sleep.py         수면 재생: 장기 기억으로 옮길 턴 고르기 (순수 함수, 테스트 있음)
   memory/sleep_main.py    밤 배치: ClickHouse → Dativus 통합 API → status='consolidated'
+                          (밤 순서는 make memory-night: memory_job rescue → sleep_main)
 sim/                      사전 검증 시뮬레이션 3종
 infra/                    Docker, Kafka 토픽, ClickHouse, Prometheus
 docs/adr/                 기술 결정 기록

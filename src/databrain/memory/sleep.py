@@ -54,3 +54,12 @@ def mark_consolidated(rows: list[dict]) -> list[dict]:
     """같은 (workspace_id, event_id)로 status만 바꾼 행. ReplacingMergeTree가 새 행으로 덮어쓴다."""
     return [{**{k: v for k, v in r.items() if k not in ("inserted_at", "ts_ms")}, "status": "consolidated"}
             for r in rows]
+
+
+def rescue_window(last_sleep_end_ms: int | None, now_ms: int, max_hours: int = 24 * 6) -> tuple[int, int]:
+    """걸러진 casual 턴을 되살릴 Kafka 구간 [시작, 끝).
+    시작은 지난번 수면 재생이 끝난 시각. 처음이거나 너무 오래됐으면 Kafka 보관 기간(7일)보다
+    짧은 max_hours(기본 6일) 전으로 자른다. 보관 기간 밖은 이미 지워졌기 때문이다."""
+    floor = now_ms - max_hours * 3_600_000
+    start = floor if last_sleep_end_ms is None else max(int(last_sleep_end_ms), floor)
+    return min(start, now_ms), now_ms

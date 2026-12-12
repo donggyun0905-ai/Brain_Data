@@ -85,7 +85,8 @@ services:
   controller:
     <<: *app
     profiles: [core]
-    command: ["python", "-m", "databrain.controller.main", "--bootstrap", "kafka:9092", "--capacity", "${CAPACITY_EPS:-10000}"]
+    command: ["python", "-m", "databrain.controller.main", "--bootstrap", "kafka:9092", "--capacity", "${CAPACITY_EPS:-10000}",
+              "--memory-capacity", "${MEMORY_CAPACITY_TPS:-0}"]   # 0이면 대화 기억 레인 제어 안 함
 
   replayer:                     # 상시 실행 아님: docker compose run --rm replayer <경로> --speed 100
     <<: *app
