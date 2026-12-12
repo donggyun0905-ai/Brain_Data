@@ -1,5 +1,5 @@
 """
-Flink 대화 기억 경로 (해마 입구): Dativus 대화 턴 → 기억할 가치 판단 → memory.episodes (ADR-0007).
+Flink 대화 기억 경로 (해마 입구): Dativus 대화 턴 → 기억할 가치 판단 → memory.episodes (ADR-0024).
 
 상태: 뼈대. 판단 로직(databrain.memory.route)과 비율 계산은 단위 테스트가 있고, Flink 실행은 아직 검증 전.
 

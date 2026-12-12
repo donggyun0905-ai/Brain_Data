@@ -1,5 +1,5 @@
 """
-대화 기억 수면 재생 실행기 (밤 배치, ADR-0007).
+대화 기억 수면 재생 실행기 (밤 배치, ADR-0024).
 
     BRAIN_SERVICE_TOKEN=... python -m databrain.memory.sleep_main \\
         --clickhouse http://localhost:8123 --dativus http://localhost:8000

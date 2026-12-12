@@ -1,7 +1,9 @@
 """
-대화 한 턴을 기억 저장소로 보낼지 정하고, 저장할 레코드를 만든다 (ADR-0007).
+대화 한 턴을 기억 저장소로 보낼지 정하고, 저장할 레코드를 만든다 (ADR-0024).
 
-입력: Dativus가 `dativus.episodes`에 보낸 값 (wire 머리말 형식, 머리말의 user_id 자리에 workspace_id)
+입력: Dativus가 `dativus.episodes`에 보낸 값
+      (wire 머리말 `workspace_id ⇥ event_id ⇥ event_ms ⇥ ingest_ms ⇥ JSON`, user_id 자리에 workspace_id.
+       event_ms = 대화 턴이 저장된 시각)
 출력: ClickHouse `memory_episodes`에 넣을 dict, 거르면 None
 
 - core   : 비율과 상관없이 항상 남긴다 (구매 경로와 같은 원칙)
@@ -10,7 +12,7 @@
 - 걸러진 턴도 Kafka 7일 보관본에 남아 있어 밤 수면 재생 때 다시 볼 수 있다 (설계 원칙 7)
 
 설계 원칙 2(머리말만 읽고 거르기)의 예외: 핵심 기억인지 알려면 본문 텍스트가 필요하므로
-본문을 파싱한다. 대화 한 턴은 1KB 안팎이고 양도 쇼핑 이벤트보다 훨씬 적어 비용이 작다 (ADR-0007).
+본문을 파싱한다. 대화 한 턴은 1KB 안팎이고 양도 쇼핑 이벤트보다 훨씬 적어 비용이 작다 (ADR-0024).
 
 Flink 작업과 테스트가 같이 쓰도록 순수 함수로 둔다.
 """
@@ -44,7 +46,7 @@ def route(raw: str | bytes, rate: float, heavy: bool = False, now_ms: int | None
         "event_id": h.event_id,
         "user_id": body.get("user_id", ""),
         "agent": body.get("agent", ""),
-        "ts_ms": int(float(body.get("ts") or h.ingest_ms / 1000) * 1000),
+        "ts_ms": h.event_ms,
         "kind": s.kind,
         "score": s.score,
         "reasons": list(s.reasons),

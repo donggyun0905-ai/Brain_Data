@@ -1,4 +1,4 @@
-"""대화 기억 레인 비율 계산 테스트 (ADR-0007)."""
+"""대화 기억 레인 비율 계산 테스트 (ADR-0024)."""
 from databrain.controller.memory_rate import MemoryModel, MemoryRate, compute_memory_rate
 
 M = MemoryModel(capacity_tps=100, core_share=0.2)

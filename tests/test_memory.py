@@ -1,4 +1,4 @@
-"""대화 기억 경로 테스트 (ADR-0007). 브로커 없이 실행."""
+"""대화 기억 경로 테스트 (ADR-0024). 브로커 없이 실행."""
 import pytest
 
 from databrain import wire
@@ -37,7 +37,7 @@ def test_multiple_signals_raise_score():
 
 # ---------- 라우팅
 def _raw(ws, eid, user, ai="답", ingest_ms=1_700_000_000_000):
-    return wire.encode(ws, eid, ingest_ms, {"v": 1, "workspace_id": ws, "user_id": "u1",
+    return wire.encode(ws, eid, ingest_ms, ingest_ms, {"v": 1, "workspace_id": ws, "user_id": "u1",
                                            "agent": "general_agent", "ts": 1_700_000_000.0,
                                            "user": user, "ai": ai})
 
@@ -67,7 +67,7 @@ def test_casual_weight_is_inverse_rate_and_sessions_stay_whole():
 
 
 def test_unknown_schema_version_rejected():
-    raw = wire.encode("ws", "e", 0, {"v": 99, "user": "x"})
+    raw = wire.encode("ws", "e", 0, 0, {"v": 99, "user": "x"})
     with pytest.raises(ValueError):
         route(raw, rate=1.0)
 
