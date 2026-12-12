@@ -44,10 +44,17 @@ def _http(url: str, data: bytes | None, headers: dict) -> bytes:  # pragma: no c
         return resp.read()
 
 
+def ch_headers() -> dict:
+    """ClickHouse HTTP 인증 머리말. docker-compose의 CLICKHOUSE_USER/PASSWORD(databrain)와 같은 값이 기본.
+    기본 사용자가 꺼져 있어 머리말 없이 부르면 401이 난다 (2026-12-12 연결 시험에서 확인)."""
+    return {"X-ClickHouse-User": os.environ.get("CLICKHOUSE_USER", "databrain"),
+            "X-ClickHouse-Key": os.environ.get("CLICKHOUSE_PASSWORD", "databrain")}
+
+
 def fetch_new(ch_url: str, hours: int, http: Http = _http) -> list[dict]:
     q = (f"SELECT {COLUMNS} FROM databrain.memory_episodes FINAL "
          f"WHERE status = 'new' AND at >= now() - INTERVAL {int(hours)} HOUR FORMAT JSONEachRow")
-    raw = http(f"{ch_url}/?{urllib.parse.urlencode({'query': q})}", None, {})
+    raw = http(f"{ch_url}/?{urllib.parse.urlencode({'query': q})}", None, ch_headers())
     return [json.loads(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
 
 
@@ -56,7 +63,7 @@ def write_consolidated(ch_url: str, rows: list[dict], http: Http = _http) -> Non
         return
     q = "INSERT INTO databrain.memory_episodes FORMAT JSONEachRow"
     body = "\n".join(json.dumps(r, ensure_ascii=False) for r in mark_consolidated(rows)).encode("utf-8")
-    http(f"{ch_url}/?{urllib.parse.urlencode({'query': q})}", body, {})
+    http(f"{ch_url}/?{urllib.parse.urlencode({'query': q})}", body, ch_headers())
 
 
 def run(ch_url: str, dativus_url: str, token: str, hours: int = 24, limit: int = DEFAULT_LIMIT,

@@ -34,12 +34,17 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_LOG_RETENTION_HOURS: 168          # 7일. 수면 재생 원본은 Parquet 보관본에서 읽음
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    healthcheck:                            # 컨테이너 시작 ≠ 접속 가능. 준비된 뒤에 다른 서비스를 띄운다
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
     mem_limit: 1500m
 
   kafka-init:
     image: apache/kafka:4.1.0
     profiles: [core]
-    depends_on: [kafka]
+    depends_on: { kafka: { condition: service_healthy } }
     entrypoint: ["/bin/bash", "/scripts/create_topics.sh"]
     volumes: ["./infra/kafka:/scripts:ro"]
 
@@ -49,8 +54,11 @@ services:
     command: jobmanager
     ports: ["8081:8081"]
     environment:
+      # 이미지 기본 메모리 1600m는 mem_limit 1500m를 넘어서 1200m로 줄임 (chore/dev-setup 2026-10-17 확인)
+      # 주의: 아래 블록 안에는 '#' 주석을 쓰면 안 된다. Flink가 값의 일부로 읽어 시작에 실패함
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: jobmanager
+        jobmanager.memory.process.size: 1200m
         metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
         metrics.reporter.prom.port: 9249
     volumes: ["./src:/opt/databrain/src:ro"]
