@@ -13,6 +13,8 @@ for p in "" "replay."; do                      # 일반 토픽 + 수면 재생�
   mk "${p}events.view" 12
   mk "${p}agg.minute" 3
   mk "${p}agg.purchase" 3
+  mk "${p}dativus.episodes" 6                 # Dativus 대화 턴 (키: workspace_id, ADR-0007)
+  mk "${p}memory.episodes" 3                  # 기억할 가치 판단 결과 → ClickHouse
 done
 mk control.rates 1 cleanup.policy=compact      # 마지막 비율만 남기면 됨
 mk log.decisions 3

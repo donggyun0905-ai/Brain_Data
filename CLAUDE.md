@@ -6,6 +6,10 @@
 - 목표: 대기업 데이터 엔지니어 취업용 포트폴리오. 2026-10-19 ~ 2027-03-28, 1인 진행
 - 사용자는 실무 도구를 익히는 단계. 설명은 한국어로, 처음 보는 사람도 이해할 수 있게 한다
 
+## Dativus 연결 (2026-12-12, ADR-0007)
+쇼핑 로그는 구조를 시험·학습시키기 위한 데이터다. 실제 입력은 Dativus(멀티 에이전트 챗봇)의 대화이며,
+이 레포는 AI의 "주의와 기억 정리"를 맡는다. 레포는 따로 두고 `dativus.episodes` 토픽으로 연결한다.
+
 ## 한 줄 요약
 트래픽이 폭증하면 덜 중요한 데이터를 스스로 골라 덜 보고(예측형 제어기 + 혼합 샘플링),
 매일 밤 그날 폭증 구간을 원래 속도로 재생해 처리 능력 모델을 고치는(수면 재생) 실시간 파이프라인.
@@ -44,6 +48,9 @@ src/databrain/
   replayer/main.py        Kafka로 재생
   flink_jobs/main_job.py  장바구니·조회 경로 (뼈대, 11월 실행 검증)
   flink_jobs/vital_job.py 구매 경로 (뼈대)
+  flink_jobs/memory_job.py Dativus 대화 기억 경로 (뼈대, ADR-0007)
+  memory/salience.py      기억할 가치 판단 core/casual (순수 함수, 테스트 있음)
+  memory/route.py         대화 턴 → 기억 레코드 (core 항상, casual 혼합 샘플링)
 sim/                      사전 검증 시뮬레이션 3종
 infra/                    Docker, Kafka 토픽, ClickHouse, Prometheus
 docs/adr/                 기술 결정 기록
