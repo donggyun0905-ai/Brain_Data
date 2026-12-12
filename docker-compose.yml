@@ -3,8 +3,12 @@
 #   batch : 야간 작업 때 (약 8GB) docker compose --profile core --profile batch up -d
 #   view  : 화면 개발·데모 때 (약 3GB)
 #
-# 주의: 이미지 버전은 2026-10 기준으로 적었지만 이 저장소를 만든 환경에서는 실제로 받아보지 못했다.
-#       1주차에 `docker compose pull`로 존재 여부를 확인하고, 없으면 가까운 버전으로 고정할 것 (docs/week1.md).
+# 이미지 태그는 2026-10-17에 모두 존재 확인 (docs/week1.md). MinIO만 batch 단계 전에 다시 확인.
+# 개발 PC에서는 docker-compose.local.yml을 겹쳐 쓴다 (ADR-0006).
+
+# 프로젝트 이름을 고정한다. 안 적으면 폴더 이름에서 만들어져 컨테이너 이름이 PC마다 달라지고,
+# tools/의 `docker exec data-brain-kafka-1`이 전부 실패한다 (2026-10-19: DataBrain 폴더에서 databrain-* 로 떴다)
+name: data-brain
 
 x-app: &app
   build: { context: ., dockerfile: infra/app/Dockerfile }
@@ -34,12 +38,17 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_LOG_RETENTION_HOURS: 168          # 7일. 수면 재생 원본은 Parquet 보관본에서 읽음
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    healthcheck:                            # 컨테이너 시작 ≠ 접속 가능. 준비된 뒤에 다른 서비스를 띄운다
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
     mem_limit: 1500m
 
   kafka-init:
     image: apache/kafka:4.1.0
     profiles: [core]
-    depends_on: [kafka]
+    depends_on: { kafka: { condition: service_healthy } }
     entrypoint: ["/bin/bash", "/scripts/create_topics.sh"]
     volumes: ["./infra/kafka:/scripts:ro"]
 
@@ -49,8 +58,13 @@ services:
     command: jobmanager
     ports: ["8081:8081"]
     environment:
+      # 이미지 기본 메모리 1600m는 mem_limit 1500m를 넘어서 1200m로 줄임 (2026-10-17 확인)
+      # 지표 모으는 주기 1초: 제어기가 REST로 처리 위치를 읽는다 (기본 10초, ADR-0008)
+      # 주의: 아래 블록 안에는 '#' 주석을 쓰면 안 된다. Flink가 값의 일부로 읽어 시작에 실패함 (2026-10-17 확인)
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: jobmanager
+        jobmanager.memory.process.size: 1200m
+        metrics.fetcher.update-interval: 1s
         metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
         metrics.reporter.prom.port: 9249
     volumes: ["./src:/opt/databrain/src:ro"]
@@ -85,7 +99,10 @@ services:
   controller:
     <<: *app
     profiles: [core]
-    command: ["python", "-m", "databrain.controller.main", "--bootstrap", "kafka:9092", "--capacity", "${CAPACITY_EPS:-10000}"]
+    depends_on: { kafka-init: { condition: service_completed_successfully } }   # 토픽이 생긴 뒤 시작
+    restart: unless-stopped
+    command: ["python", "-m", "databrain.controller.main", "--bootstrap", "kafka:9092", "--flink-rest", "http://jobmanager:8081",
+              "--capacity", "${CAPACITY_EPS:-10000}"]
 
   replayer:                     # 상시 실행 아님: docker compose run --rm replayer <경로> --speed 100
     <<: *app

@@ -20,14 +20,26 @@ def unit_hash(key: str) -> float:
     return int.from_bytes(d, "big") / _MAX
 
 
-def keep(user_id: str, event_id: str, rate: float, heavy: bool) -> bool:
+def keep(user_id: str, event_id: str, rate: float, heavy: bool, salt: str = "") -> bool:
+    """남길지 판단한다.
+
+    salt: 실험을 **독립 표본으로 반복**할 때만 쓴다 (ADR-0022).
+          `keep()`은 고정 해시라서 같은 자료를 다시 돌려도 **같은 사용자가 남는다.**
+          그래서 전체 흐름을 3회 돌려도 표본 변동을 잴 수 없다 (ADR-0018에서 겪음).
+          소금을 바꾸면 다른 사용자 집합이 뽑혀 반복이 독립이 된다.
+
+          **비어 있으면 열쇠가 지금과 글자 하나까지 같다.** 운영 기본값은 빈 값이고,
+          기존 측정값과의 비교가 끊기지 않는다 (`test_salt_empty_is_identical`로 고정).
+    """
     if rate >= 1.0:
         return True
     if rate <= 0.0:
         return False
     if heavy:
-        return unit_hash(f"e:{user_id}:{event_id}") < rate
-    return unit_hash(f"u:{user_id}") < rate
+        key = f"e:{user_id}:{event_id}" if not salt else f"e:{salt}:{user_id}:{event_id}"
+    else:
+        key = f"u:{user_id}" if not salt else f"u:{salt}:{user_id}"
+    return unit_hash(key) < rate
 
 
 def weight(rate: float) -> float:
