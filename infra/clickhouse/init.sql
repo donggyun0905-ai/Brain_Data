@@ -106,3 +106,35 @@ CREATE MATERIALIZED VIEW IF NOT EXISTS databrain.memory_episodes_mv TO databrain
 SELECT workspace_id, event_id, user_id, agent, fromUnixTimestamp64Milli(toInt64(ts_ms)) AS at,
        kind, score, reasons, weight, user_text, ai_text, fresh_ms
 FROM databrain.memory_episodes_q;
+
+
+-- ---------- Dati 창·탭 사용 구간 (ADR-0025)
+-- 양이 적고(사람 한 명이 하루 수백 건) 거르지 않으므로 Flink를 거치지 않고 ClickHouse가 토픽을 바로 읽는다.
+-- 메시지는 머리말 5칸(workspace_id ⇥ event_id ⇥ event_ms ⇥ ingest_ms ⇥ JSON). 본문 JSON 안의 탭은 \t로
+-- 이스케이프되어 있으므로 탭으로 나누면 정확히 5칸이다.
+CREATE TABLE IF NOT EXISTS databrain.activity_q (line String)
+ENGINE = Kafka SETTINGS kafka_broker_list = 'kafka:9092', kafka_topic_list = 'dativus.activity',
+  kafka_group_name = 'ch-activity', kafka_format = 'LineAsString';
+
+CREATE TABLE IF NOT EXISTS databrain.activity_segments (
+    workspace_id String, event_id String, user_id String,
+    app LowCardinality(String), title String, host LowCardinality(String),
+    category LowCardinality(String), profile LowCardinality(String), browser LowCardinality(String),
+    start_at DateTime64(3), end_at DateTime64(3), seconds Float64,
+    ingest_ms Int64, inserted_at DateTime DEFAULT now()
+) ENGINE = ReplacingMergeTree(inserted_at)
+ORDER BY (workspace_id, event_id);
+
+CREATE MATERIALIZED VIEW IF NOT EXISTS databrain.activity_segments_mv TO databrain.activity_segments AS
+WITH splitByChar('\t', line) AS h, h[5] AS body
+SELECT h[1] AS workspace_id, h[2] AS event_id,
+       JSONExtractString(body, 'user_id') AS user_id,
+       JSONExtractString(body, 'app') AS app, JSONExtractString(body, 'title') AS title,
+       JSONExtractString(body, 'host') AS host, JSONExtractString(body, 'category') AS category,
+       JSONExtractString(body, 'profile') AS profile, JSONExtractString(body, 'browser') AS browser,
+       fromUnixTimestamp64Milli(JSONExtractInt(body, 'start_ms')) AS start_at,
+       fromUnixTimestamp64Milli(JSONExtractInt(body, 'end_ms')) AS end_at,
+       (JSONExtractInt(body, 'end_ms') - JSONExtractInt(body, 'start_ms')) / 1000.0 AS seconds,
+       toInt64OrZero(h[4]) AS ingest_ms
+FROM databrain.activity_q
+WHERE length(h) = 5 AND JSONExtractInt(body, 'v') = 1;
