@@ -12,6 +12,9 @@
 이 레포는 AI의 "주의와 기억 정리"를 맡는다. 레포는 따로 두고 `dativus.episodes` 토픽으로 연결한다.
 PC 연결 시험(2026-12-12)에서 대화 → Kafka → Flink → ClickHouse → 밤 정리 → Dativus Neo4j 한 바퀴를 확인했다.
 
+Dati(Dativus 데스크톱 캐릭터)가 본 창·탭 구간은 `dativus.activity` → ClickHouse Kafka 엔진 → `activity_segments`
+(Flink 없음, 거르지 않음, ADR-0025).
+
 ## 한 줄 요약
 트래픽이 폭증하면 덜 중요한 데이터를 스스로 골라 덜 보고(예측형 제어기 + 혼합 샘플링),
 매일 밤 그날 폭증 구간을 원래 속도로 재생해 처리 능력 모델을 고치는(수면 재생) 실시간 파이프라인.
@@ -109,6 +112,8 @@ src/databrain/
   memory/sleep.py         대화 기억 수면 재생: 장기 기억으로 옮길 턴 고르기 (순수 함수, 테스트 있음)
   memory/sleep_main.py    밤 배치: ClickHouse → Dativus 통합 API → status='consolidated'
                           (밤 순서는 make memory-night: memory_job rescue → sleep_main)
+  activity/summary.py     Dati 창·탭 구간 하루 정리 (순수 함수, 테스트 있음. ADR-0025)
+  activity/summary_main.py ClickHouse activity_segments → 하루 정리 출력 (make activity-day)
 sim/                      사전 검증 시뮬레이션 (제어기 신호 비교 compare_lag_signals.py 포함)
 tools/                    실제 스택 측정 도구 (밀림 신호, 제어기 비교, 상위 사용자 기준, ClickHouse 대조, H2 실측)
 infra/                    Docker, Kafka 토픽, ClickHouse, Prometheus

@@ -18,6 +18,7 @@ for p in "" "replay."; do                      # 일반 토픽 + 수면 재생�
   mk "${p}dativus.episodes" 6                 # Dativus 대화 턴 (키: workspace_id, ADR-0024)
   mk "${p}memory.episodes" 3                  # 기억할 가치 판단 결과 → ClickHouse
 done
+mk dativus.activity 3                          # Dati가 본 창·탭 구간 (키: workspace_id, ADR-0025). 거르지 않음
 mk control.memory 1 cleanup.policy=compact     # 대화 기억 레인 casual 비율 (ADR-0024)
 mk control.rates 1 cleanup.policy=compact      # 마지막 비율만 남기면 됨
 mk log.decisions 3

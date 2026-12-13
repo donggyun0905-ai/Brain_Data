@@ -1,4 +1,4 @@
-.PHONY: test sim up-core up-batch down topics prepare replay sleep-memory memory-night
+.PHONY: test sim up-core up-batch down topics prepare replay sleep-memory memory-night activity-day
 
 test:            ## 단위 테스트 (브로커 불필요)
 	python -m pytest -q
@@ -29,3 +29,6 @@ memory-night:    ## 밤 순서: 걸러진 대화 되살리기(Flink) → 기억 
 	docker compose exec jobmanager flink run -py /opt/databrain/src/databrain/flink_jobs/memory_job.py \
 	    --pyFiles /opt/databrain/src rescue $$W && \
 	python -m databrain.memory.sleep_main
+
+activity-day:    ## Dati 창·탭 하루 정리 (예: make activity-day DAY=2026-12-13)
+	python -m databrain.activity.summary_main $(if $(DAY),--day $(DAY),)
