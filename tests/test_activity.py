@@ -41,3 +41,38 @@ def test_small_and_formatting():
     assert summarize([seg("x", sec=30)]).text() == ""
     assert fmt_minutes(3600) == "1시간" and fmt_minutes(3900) == "1시간 5분" and fmt_minutes(240) == "4분"
     assert item_label({"title": "", "app": "Code.exe"}) == "Code"
+
+
+# ---------- 밤 정리: 하루 요약 → Dativus
+def test_night_sends_one_summary_per_workspace_day():
+    import datetime as dt
+    from databrain.activity import night
+
+    rows = [
+        {"workspace_id": "w1", "day": "2026-12-12", **seg("Dati 작업", "claude.ai", cat="ai_chat", start=1, sec=3600)},
+        {"workspace_id": "w1", "day": "2026-12-13", **seg("App.jsx", app="Code.exe", start=2, sec=1200)},
+        {"workspace_id": "w2", "day": "2026-12-13", **seg("잠깐", start=3, sec=20)},     # 1분 미만 → 안 보냄
+    ]
+    calls = []
+
+    def http(url, data, headers):
+        calls.append((url, data, headers))
+        if data is None:                                   # ClickHouse 조회
+            assert "toDate('2026-12-12'), toDate('2026-12-13')" in urllib_unquote(url)
+            assert headers.get("X-ClickHouse-User")
+            return "\n".join(json.dumps(r, ensure_ascii=False) for r in rows).encode()
+        if b"w1" in data and b"2026-12-13" in data:
+            raise OSError("Dativus 잠깐 꺼짐")
+        return b"{}"
+
+    r = night.run("http://ch", "http://dativus", "tok", [dt.date(2026, 12, 12), dt.date(2026, 12, 13)], http)
+    assert r == {"summaries": 2, "sent": 1, "failed": 1}
+    posted = [json.loads(d) for u, d, h in calls if d is not None]
+    assert posted[0] == {"workspace_id": "w1", "day": "2026-12-12",
+                         "summary": "AI 대화 1시간 · 오래 본 것: Dati 작업 [claude.ai](1시간)"}
+    assert all(h["X-Brain-Token"] == "tok" for u, d, h in calls if d is not None)
+
+
+def urllib_unquote(url):
+    import urllib.parse
+    return urllib.parse.unquote_plus(url)
