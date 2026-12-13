@@ -15,11 +15,14 @@ import urllib.parse
 import urllib.request
 
 from databrain.activity.summary import fmt_minutes, summarize, LABELS
+from databrain.memory.sleep_main import ch_headers
 
 
 def query(base: str, sql: str) -> list[dict]:
     url = f"{base.rstrip('/')}/?{urllib.parse.urlencode({'query': sql + ' FORMAT JSONEachRow'})}"
-    with urllib.request.urlopen(url, timeout=30) as r:
+    # 기본 사용자가 꺼져 있어 인증 머리말이 없으면 401 (sleep_main과 같은 값)
+    req = urllib.request.Request(url, headers=ch_headers())
+    with urllib.request.urlopen(req, timeout=30) as r:
         return [json.loads(line) for line in r.read().decode("utf-8").splitlines() if line.strip()]
 
 
