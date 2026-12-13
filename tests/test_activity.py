@@ -28,6 +28,7 @@ def test_summarize_groups_and_orders():
         seg("App.jsx - Visual Studio Code", app="Code.exe", start=3, sec=2400),
         seg("고양이 - YouTube", "youtube.com", cat="video", start=4, sec=300),
         seg("잠깐 본 창", start=5, sec=20),
+        seg("Dati", app="Dati.exe", cat="other", start=6, sec=900),            # Dati 자기 창은 뺀다
         seg("Dati 작업", "claude.ai", cat="ai_chat", start=1, sec=1800),   # 재전송 중복
     ]
     s = summarize(rows)

@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 
 LABELS = {"work": "작업", "ai_chat": "AI 대화", "video": "영상", "game": "게임", "other": "기타"}
 MIN_ITEM_SEC = 60          # 하루 정리에서 1분 미만 창은 뺀다
+OWN_APPS = {"dati", "dativus-desktop"}   # Dati 자기 창 (옛 버전이 보낸 기록이 남아 있을 수 있음)
 
 
 @dataclass
@@ -58,9 +59,10 @@ def summarize(rows: list[dict], top_n: int = 10) -> DaySummary:
     total = 0.0
     for r in rows:
         sec = float(r.get("seconds") or 0)
-        if sec <= 0:
+        if sec <= 0 or (r.get("app") or "").lower().removesuffix(".exe") in OWN_APPS:
             continue
-        key_once = (r.get("app"), r.get("title"), r.get("start_ms") or r.get("start_at"))
+        # 같은 구간(앱 + 시작 시각)은 한 번만. 진행 중 구간을 여러 번 보내도 제목이 바뀔 수 있어 제목은 빼고 본다
+        key_once = (r.get("app"), r.get("start_ms") or r.get("start_at"))
         if key_once in seen:
             continue
         seen.add(key_once)
