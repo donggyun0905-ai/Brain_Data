@@ -27,5 +27,13 @@ AI가 사용자의 하루를 기억하는 재료가 된다 ("오늘은 Dati 작�
 
 ## 다음 단계
 1. PC에서 Dati → Dativus → Kafka → ClickHouse 한 바퀴 확인
-2. 밤 수면 재생에서 하루 요약을 Dativus 장기 기억으로 넘기기 (memory/sleep_main에 붙이기)
+2. ~~밤 수면 재생에서 하루 요약을 Dativus 장기 기억으로 넘기기~~ → 했음 (아래)
 3. 양이 늘면(여러 사용자) Flink 경로로 옮기고 거르기 대상에 넣을지 다시 판단
+
+## 하루 요약 → Dativus 장기 기억 (2026-12-13 추가)
+- `activity/night.py`: 어제·오늘 구간을 워크스페이스·날짜별로 요약해 Dativus `POST /api/v1/memory/day`(X-Brain-Token)로 보낸다
+- Dativus는 날짜당 SemanticFact(`daily_activity`, 내용 "[YYYY-MM-DD] …") 하나로 바꿔 쓴다. 그래서 여러 번 돌려도 되고,
+  자정 전에 돈 오늘 요약은 다음 밤 완성본으로 덮인다. 상태 파일이 필요 없다
+- 질문에 오늘·어제·그제·N일 전·요즘 같은 말이 있으면 Dativus가 그날 요약을 대화 기억에 같이 넣는다
+- `make memory-night` 마지막 단계로 붙였다 (대화 되살리기 → 대화 통합 → 하루 활동 요약)
+- 한 워크스페이스가 실패해도 나머지는 보내고, 종료 코드 1로 알린다 (ADR-0016: 실패를 삼키지 않는다)

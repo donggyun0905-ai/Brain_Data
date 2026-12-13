@@ -114,6 +114,7 @@ src/databrain/
                           (밤 순서는 make memory-night: memory_job rescue → sleep_main)
   activity/summary.py     Dati 창·탭 구간 하루 정리 (순수 함수, 테스트 있음. ADR-0025)
   activity/summary_main.py ClickHouse activity_segments → 하루 정리 출력 (make activity-day)
+  activity/night.py       밤: 어제·오늘 하루 요약 → Dativus 장기 기억 (make activity-night, memory-night 마지막 단계)
 sim/                      사전 검증 시뮬레이션 (제어기 신호 비교 compare_lag_signals.py 포함)
 tools/                    실제 스택 측정 도구 (밀림 신호, 제어기 비교, 상위 사용자 기준, ClickHouse 대조, H2 실측)
 infra/                    Docker, Kafka 토픽, ClickHouse, Prometheus
