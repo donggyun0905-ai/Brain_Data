@@ -47,13 +47,45 @@ def guard() -> None:
         raise SystemExit(f"{KAFKA}는 홈랩 운영 스택이다. 지우지 않는다 → BENCH_PROJECT=e1bench로 따로 띄울 것 (ADR-0026)")
 
 
+def fresh_taskmanagers(timeout_s: float = 180) -> None:
+    """TaskManager를 다시 띄워 JVM을 새로 시작한다 (BENCH_FRESH_TM=1일 때 reset이 부른다).
+    PyFlink 작업을 수십 번 올리면 클래스가 쌓여 Metaspace가 차고 TaskManager가 죽는다
+    (2026-12-14 홈랩 E1: 약 40번째 작업에서 OutOfMemoryError: Metaspace → 슬롯 부족 → 집계 0행·재시작 반복).
+    실행마다 새 JVM이면 앞 실행의 흔적이 다음 측정에 섞이지 않는다."""
+    r = sh("docker", "ps", "-a", "--filter", f"name=^{PROJ}-taskmanager-", "--format", "{{.Names}}")
+    names = [n for n in r.stdout.split() if n]
+    if not names:
+        raise RuntimeError("TaskManager 컨테이너가 없다")
+    sh("docker", "restart", *names)
+    want = len(names)
+    t0 = time.time()
+    while time.time() - t0 < timeout_s:
+        try:
+            o = rest("/overview")
+            if o["taskmanagers"] == want and o["slots-available"] == o["slots-total"]:
+                return
+        except Exception:
+            pass
+        time.sleep(2)
+    raise RuntimeError(f"TaskManager {want}대가 {timeout_s:.0f}초 안에 다시 붙지 않음")
+
+
 def reset():
     guard()
-    for j in rest("/jobs/overview")["jobs"]:
-        if j["state"] == "RUNNING":
-            rest(f"/jobs/{j['jid']}?mode=cancel", "PATCH")
-    while any(j["state"] in ("RUNNING", "CANCELLING") for j in rest("/jobs/overview")["jobs"]):
-        time.sleep(1)
+    # 끝나지 않은 작업은 모두 취소한다. RUNNING만 취소하면 그 순간 재시작 중(RESTARTING)이던 작업이 살아남아
+    # 슬롯을 쥐고, 다음 작업이 슬롯을 못 얻어 계속 재시작한다 → 집계 0행 (2026-12-14 E1 85배속에서 겪음)
+    done = ("FINISHED", "CANCELED", "FAILED")
+    for _ in range(3):
+        for j in rest("/jobs/overview")["jobs"]:
+            if j["state"] not in done and j["state"] != "CANCELLING":
+                rest(f"/jobs/{j['jid']}?mode=cancel", "PATCH")
+        while any(j["state"] == "CANCELLING" for j in rest("/jobs/overview")["jobs"]):
+            time.sleep(1)
+        if all(j["state"] in done for j in rest("/jobs/overview")["jobs"]):
+            break
+        time.sleep(2)
+    if os.environ.get("BENCH_FRESH_TM") == "1":
+        fresh_taskmanagers()
     for t in TOPICS:
         kx(K + "kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--delete", "--topic", t)
     time.sleep(5)
