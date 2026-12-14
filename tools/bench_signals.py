@@ -1,11 +1,16 @@
 """ADR-0008 실측 도구. PC 가벼운 설정에서 Kafka + Flink(main_job)를 띄운 상태로 실행한다.
 체크포인트 주기별로 (1) 처리량 (2) 커밋 위치가 실제보다 얼마나 늦는지 (3) REST 지표 지연을 잰다.
-python bench_signals.py <parquet 날짜 폴더> <결과.jsonl> <체크포인트ms,...> <반복>"""
+python bench_signals.py <parquet 날짜 폴더> <결과.jsonl> <체크포인트ms,...> <반복>
+환경변수(없으면 PC 기본값): P=Flink 병렬도(기본 1), BENCH_PROJECT=compose 프로젝트(data-brain),
+BENCH_BOOTSTRAP=localhost:29092, BENCH_REST=http://localhost:8081  (홈랩: docker-compose.homelab-bench.yml 참고)"""
 import json, os, subprocess, sys, threading, time, urllib.request
 from confluent_kafka import ConsumerGroupTopicPartitions, TopicPartition
 from confluent_kafka.admin import AdminClient, OffsetSpec
 
-B = "localhost:29092"; GROUP = "flink-main"
+B = os.environ.get("BENCH_BOOTSTRAP", "localhost:29092"); GROUP = "flink-main"
+REST = os.environ.get("BENCH_REST", "http://localhost:8081")
+PROJ = os.environ.get("BENCH_PROJECT", "data-brain")
+KAFKA, JM = f"{PROJ}-kafka-1", f"{PROJ}-jobmanager-1"
 TOPICS = {"events.view": 12, "events.cart": 6}
 DAY, OUT = sys.argv[1], sys.argv[2]
 CPS = [int(x) for x in sys.argv[3].split(",")]
@@ -17,7 +22,7 @@ PARTS = [TopicPartition(t, p) for t, n in TOPICS.items() for p in range(n)]
 
 
 def rest(path, method="GET"):
-    req = urllib.request.Request("http://localhost:8081" + path, method=method)
+    req = urllib.request.Request(REST + path, method=method)
     with urllib.request.urlopen(req, timeout=3) as r:
         body = r.read()
     return json.loads(body) if body else None
@@ -37,12 +42,12 @@ def reset():
         time.sleep(1)
     k = "/opt/kafka/bin/"
     for t in TOPICS:
-        sh("docker", "exec", "data-brain-kafka-1", k + "kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--delete", "--topic", t)
+        sh("docker", "exec", KAFKA, k + "kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--delete", "--topic", t)
     time.sleep(3)
-    sh("docker", "exec", "data-brain-kafka-1", k + "kafka-consumer-groups.sh", "--bootstrap-server", "localhost:9092", "--delete", "--group", GROUP)
+    sh("docker", "exec", KAFKA, k + "kafka-consumer-groups.sh", "--bootstrap-server", "localhost:9092", "--delete", "--group", GROUP)
     for t, n in TOPICS.items():
         for _ in range(10):
-            r = sh("docker", "exec", "data-brain-kafka-1", k + "kafka-topics.sh", "--bootstrap-server", "localhost:9092",
+            r = sh("docker", "exec", KAFKA, k + "kafka-topics.sh", "--bootstrap-server", "localhost:9092",
                    "--create", "--if-not-exists", "--topic", t, "--partitions", str(n), "--replication-factor", "1")
             if r.returncode == 0:
                 break
@@ -60,7 +65,7 @@ def reset():
 
 
 def submit(cp):
-    sh("docker", "exec", "-e", f"CHECKPOINT_MS={cp}", "data-brain-jobmanager-1", "flink", "run", "-d", "-py",
+    sh("docker", "exec", "-e", f"CHECKPOINT_MS={cp}", JM, "flink", "run", "-d", "-p", os.environ.get("P", "1"), "-py",
        "/opt/databrain/src/databrain/flink_jobs/main_job.py")
     while True:
         jobs = [j for j in rest("/jobs/overview")["jobs"] if j["state"] == "RUNNING"]
@@ -119,7 +124,7 @@ for rep in range(REP0, REP0 + REPS):
         th = threading.Thread(target=sample, args=(jid, q, cop, rows, stop)); th.start()
         time.sleep(1)
         print("replay", flush=True)
-        r = subprocess.run([sys.executable, "-m", "databrain.replayer.main", DAY, "--speed", "1000000"], capture_output=True, text=True, env=ENV, timeout=120)
+        r = subprocess.run([sys.executable, "-m", "databrain.replayer.main", DAY, "--speed", "1000000", "--bootstrap", B], capture_output=True, text=True, env=ENV, timeout=120)
         print("replayed", r.returncode, r.stdout.strip()[-80:], r.stderr.strip()[-200:], flush=True)
         deadline = time.time() + 600
         while time.time() < deadline:
