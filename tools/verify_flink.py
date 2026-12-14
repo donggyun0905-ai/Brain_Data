@@ -9,13 +9,18 @@ PC 가벼운 설정에서 Kafka + Flink를 띄운 상태로 실행한다.
 import json, os, subprocess, sys, time, urllib.request
 from confluent_kafka import Consumer
 
-B = "localhost:29092"
 ENV = dict(os.environ, MSYS_NO_PATHCONV="1", PYTHONUTF8="1")
+# 대상 스택. 기본값은 PC 그대로. 홈랩은 운영 중인 data-brain과 겹치지 않게 다른 프로젝트로 띄운다 (ADR-0026)
+#   BENCH_PROJECT=e1bench BENCH_BOOTSTRAP=localhost:39092 BENCH_REST=http://localhost:18081
+PROJ = os.environ.get("BENCH_PROJECT", "data-brain")
+B = os.environ.get("BENCH_BOOTSTRAP", "localhost:29092")
+REST = os.environ.get("BENCH_REST", "http://localhost:8081")
+KAFKA, JM, CH = f"{PROJ}-kafka-1", f"{PROJ}-jobmanager-1", f"{PROJ}-clickhouse-1"
 K = "/opt/kafka/bin/"
 
 
 def rest(path, method="GET"):
-    req = urllib.request.Request("http://localhost:8081" + path, method=method)
+    req = urllib.request.Request(REST + path, method=method)
     with urllib.request.urlopen(req, timeout=3) as r:
         b = r.read()
     return json.loads(b) if b else None
@@ -26,7 +31,7 @@ def sh(*cmd):
 
 
 def kx(*a):
-    return sh("docker", "exec", "data-brain-kafka-1", *a)
+    return sh("docker", "exec", KAFKA, *a)
 
 
 TOPICS = {"events.view": 12, "events.cart": 6, "events.purchase": 3, "control.rates": 1,
@@ -34,7 +39,16 @@ TOPICS = {"events.view": 12, "events.cart": 6, "events.purchase": 3, "control.ra
 GROUPS = ("flink-main", "flink-main-control", "flink-vital")
 
 
+def guard() -> None:
+    """홈랩 운영 스택(Dativus가 쓰는 data-brain)이면 멈춘다. 이 도구들은 토픽을 지우고 ClickHouse를 비운다.
+    운영 스택은 deploy/dativus/brain-data.homelab.yaml로 띄우므로 compose 설정 파일 목록으로 알아본다."""
+    r = sh("docker", "inspect", "-f", '{{index .Config.Labels "com.docker.compose.project.config_files"}}', KAFKA)
+    if "brain-data.homelab" in r.stdout:
+        raise SystemExit(f"{KAFKA}는 홈랩 운영 스택이다. 지우지 않는다 → BENCH_PROJECT=e1bench로 따로 띄울 것 (ADR-0026)")
+
+
 def reset():
+    guard()
     for j in rest("/jobs/overview")["jobs"]:
         if j["state"] == "RUNNING":
             rest(f"/jobs/{j['jid']}?mode=cancel", "PATCH")
@@ -57,7 +71,7 @@ def reset():
 
 
 def submit(job, n_running):
-    sh("docker", "exec", "data-brain-jobmanager-1", "flink", "run", "-d", "-py",
+    sh("docker", "exec", JM, "flink", "run", "-d", "-py",
        f"/opt/databrain/src/databrain/flink_jobs/{job}.py")
     while True:
         jobs = [j for j in rest("/jobs/overview")["jobs"] if j["state"] == "RUNNING"]
@@ -67,7 +81,7 @@ def submit(job, n_running):
 
 
 def replay(day, speed):
-    r = subprocess.run([sys.executable, "-m", "databrain.replayer.main", day, "--speed", speed],
+    r = subprocess.run([sys.executable, "-m", "databrain.replayer.main", day, "--speed", speed, "--bootstrap", B],
                        capture_output=True, text=True, env=ENV, timeout=600)
     print("재생:", r.stdout.strip()[-60:], flush=True)
 

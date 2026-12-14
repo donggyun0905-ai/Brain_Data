@@ -38,6 +38,11 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_LOG_RETENTION_HOURS: 168          # 7일. 수면 재생 원본은 Parquet 보관본에서 읽음
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      # 기본값은 /tmp/kraft-combined-logs → 컨테이너를 지우면 토픽 데이터가 사라져 '7일 보관'(설계 원칙 7)과 어긋남.
+      # 볼륨 자리로 옮긴다. 이미지의 /var/lib/kafka/data는 appuser(uid 1000) 소유라 권한 문제 없음
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka-data:/var/lib/kafka/data
     healthcheck:                            # 컨테이너 시작 ≠ 접속 가능. 준비된 뒤에 다른 서비스를 띄운다
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
       interval: 5s
@@ -159,3 +164,6 @@ services:
     ports: ["8088:8088"]
     environment: { SUPERSET_SECRET_KEY: change-me }
     mem_limit: 1500m
+
+volumes:
+  kafka-data:      # Kafka 토픽 데이터 (7일 보관). `docker compose down -v`를 하면 지워진다

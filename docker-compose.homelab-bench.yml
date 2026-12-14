@@ -1,0 +1,15 @@
+# 홈랩 처리량 측정용 — 운영 중인 data-brain(Dativus용 kafka·clickhouse)과 이름·포트가 겹치지 않게 (2026-12-14)
+#   docker compose -p e1bench -f docker-compose.yml -f docker-compose.local.yml -f docker-compose.homelab-bench.yml --profile core up -d kafka kafka-init jobmanager taskmanager
+#   BENCH_PROJECT=e1bench BENCH_BOOTSTRAP=localhost:39092 BENCH_REST=http://localhost:18081 P=2 python tools/bench_signals.py data/parquet/slice-1117-1400 out.jsonl 10000 3
+#   끝나면 docker compose -p e1bench ... down -v
+name: e1bench
+services:
+  kafka:
+    ports: !override ["127.0.0.1:39092:39092"]
+    environment:
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:39092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:39092
+  jobmanager:
+    ports: !override ["127.0.0.1:18081:8081"]
+  clickhouse:
+    ports: !override ["127.0.0.1:18123:8123"]

@@ -24,6 +24,10 @@ def _connect(tmp: Path, memory_limit: str):
     import duckdb
     con = duckdb.connect()
     con.execute(f"SET memory_limit = '{memory_limit}'")
+    # 스레드마다 날짜별 쓰기 버퍼를 따로 잡아서, 코어가 많으면 1GB를 넘긴다 (2026-12-14 홈랩 16스레드에서 split 메모리 부족).
+    # 4개로 묶어도 홈랩에서 split 68초·sort 41초. 순서는 sort 단계에서 맞추므로 split의 입력 순서 유지는 끈다
+    con.execute("SET threads = 4")
+    con.execute("SET preserve_insertion_order = false")
     con.execute(f"SET temp_directory = '{tmp.as_posix()}'")
     return con
 

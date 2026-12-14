@@ -41,11 +41,15 @@ from databrain.sleep.fit import (Decision, fit_capacity, fit_from_processed,  # 
                                  steps_from_processed)
 from verify_clickhouse import (ENV, agg_offsets, ch, ch_reset, produced,  # noqa: E402
                                submit_with_args, truth, wait_pipeline)
-from verify_flink import reset, submit  # noqa: E402
+from verify_flink import B, PROJ, guard, reset, submit  # noqa: E402
 
 SRC = "data/parquet/2019-11/day=2019-11-17"
 WINDOW = ("2019-11-17 14:00:00", "2019-11-17 14:30:00")
-COMPOSE = ["docker", "compose", "-f", "docker-compose.yml", "-f", "docker-compose.local.yml", "--profile", "core"]
+# 덧붙일 설정 파일: BENCH_COMPOSE_FILES=docker-compose.local.yml,docker-compose.homelab-bench.yml (기본은 PC 가벼운 설정)
+COMPOSE = (["docker", "compose", "-p", PROJ, "-f", "docker-compose.yml"]
+           + [x for f in os.environ.get("BENCH_COMPOSE_FILES", "docker-compose.local.yml").split(",") if f
+              for x in ("-f", f)]
+           + ["--profile", "core"])
 
 
 def make(out: str) -> None:
@@ -60,6 +64,7 @@ def make(out: str) -> None:
 
 
 def controller(capacity: float, up: bool) -> None:
+    guard()
     env = dict(ENV, CAPACITY_EPS=str(capacity))
     cmd = COMPOSE + (["up", "-d", "controller"] if up else ["stop", "controller"])
     r = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=180)
@@ -69,7 +74,7 @@ def controller(capacity: float, up: bool) -> None:
 
 
 def replay_with_burst(day: str, speed: str, burst: str | None) -> None:
-    cmd = [sys.executable, "-m", "databrain.replayer.main", day, "--speed", speed]
+    cmd = [sys.executable, "-m", "databrain.replayer.main", day, "--speed", speed, "--bootstrap", B]
     if burst:
         cmd += ["--burst", burst]
     r = subprocess.run(cmd, capture_output=True, text=True, env=ENV, timeout=3600)
