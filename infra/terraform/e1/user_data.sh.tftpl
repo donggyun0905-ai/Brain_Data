@@ -1,0 +1,32 @@
+#!/bin/bash
+# E1 실험 장비 첫 부팅 (root). 로그: /var/log/brain-data-setup.log
+set -euxo pipefail
+exec > >(tee -a /var/log/brain-data-setup.log) 2>&1
+
+# 1) 깜빡 켜 둔 비용 방지: max_hours 뒤 스스로 끈다 (끄면 terminate)
+shutdown -h +$(( ${max_hours} * 60 )) "brain-data E1: ${max_hours}시간 상한"
+
+# 2) 도구
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y docker.io docker-compose-v2 git make python3.12-venv python3-pip unzip
+snap install aws-cli --classic || true
+usermod -aG docker ubuntu
+
+# 3) 코드 (실험한 커밋을 결과와 함께 남긴다)
+sudo -u ubuntu git clone "${repo_url}" /home/ubuntu/data-brain
+cd /home/ubuntu/data-brain
+sudo -u ubuntu git checkout "${repo_ref}"
+sudo -u ubuntu git rev-parse HEAD > /home/ubuntu/E1_COMMIT
+
+# 4) 데이터: PC에서 미리 올린 Parquet을 받는다 (Kaggle 원본 9GB를 다시 받지 않음)
+sudo -u ubuntu mkdir -p data/parquet
+aws s3 sync --only-show-errors "s3://${results_bucket}/${data_prefix}" "data/parquet/$(basename "${data_prefix}")" || echo "Parquet 없음 — PC에서 먼저 올릴 것"
+chown -R ubuntu:ubuntu data
+
+# 5) 파이썬 환경 (도구·재생기용, PyFlink 때문에 3.12)
+sudo -u ubuntu python3.12 -m venv .venv
+sudo -u ubuntu .venv/bin/pip install -q -r requirements.txt
+sudo -u ubuntu .venv/bin/pip install -q -e .
+
+echo "준비 끝 $(date -Is)" > /home/ubuntu/E1_READY

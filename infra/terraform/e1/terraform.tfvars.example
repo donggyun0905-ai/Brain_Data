@@ -1,0 +1,6 @@
+# 복사해서 terraform.tfvars로 쓴다 (.gitignore로 빠짐)
+results_bucket = ""            # base/ 출력값
+repo_ref       = "main"
+max_hours      = 8
+# instance_type      = "m6i.2xlarge"
+# spot_max_price_usd = ""
