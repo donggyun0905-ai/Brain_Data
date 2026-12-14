@@ -30,6 +30,10 @@ def kx(*a):
 
 
 def reset():
+    # 홈랩 운영 스택(data-brain, Dativus용)이면 멈춘다. 이 도구는 아직 PC 전용 이름만 쓴다 (ADR-0026)
+    r = sh("docker", "inspect", "-f", '{{index .Config.Labels "com.docker.compose.project.config_files"}}', "data-brain-kafka-1")
+    if "brain-data.homelab" in r.stdout:
+        raise SystemExit("data-brain-kafka-1는 홈랩 운영 스택이다. 지우지 않는다 (ADR-0026)")
     for j in rest("/jobs/overview")["jobs"]:
         if j["state"] == "RUNNING":
             rest(f"/jobs/{j['jid']}?mode=cancel", "PATCH")

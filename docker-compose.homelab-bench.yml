@@ -11,3 +11,5 @@ services:
       KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:39092
   jobmanager:
     ports: !override ["127.0.0.1:18081:8081"]
+  clickhouse:
+    ports: !override ["127.0.0.1:18123:8123"]

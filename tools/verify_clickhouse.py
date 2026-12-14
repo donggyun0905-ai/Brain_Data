@@ -33,11 +33,10 @@ import time
 
 sys.path.insert(0, "src")
 sys.path.insert(0, "tools")
-from verify_flink import ENV, reset, rest, sh, submit  # noqa: E402
+from verify_flink import B, CH, ENV, JM, KAFKA, guard, reset, rest, sh, submit  # noqa: E402
 
 SRC = "data/parquet/2019-11/day=2019-11-17"
 WINDOW = ("2019-11-17 14:00:00", "2019-11-17 14:06:00")      # 6분: 닫히는 창 5개가 남는다
-CH = "data-brain-clickhouse-1"
 TABLES = ("agg_minute", "purchase_minute", "decisions")
 
 
@@ -62,7 +61,7 @@ def make(out: str) -> None:
 def replay(day: str, speed: str) -> None:
     """재생. `verify_flink.replay`는 stderr를 버리고 stdout 60자만 찍어서 실패가 묻힌다
     (2026-10-19: 경로가 틀려 한 건도 안 보냈는데 조용히 넘어갔다). 여기서는 터뜨린다."""
-    r = subprocess.run([sys.executable, "-m", "databrain.replayer.main", day, "--speed", speed],
+    r = subprocess.run([sys.executable, "-m", "databrain.replayer.main", day, "--speed", speed, "--bootstrap", B],
                        capture_output=True, text=True, env=ENV, timeout=1800)
     if r.returncode != 0:
         raise RuntimeError(f"재생 실패 (코드 {r.returncode}): {(r.stderr or r.stdout).strip()[-500:]}")
@@ -73,19 +72,20 @@ def produced() -> dict[str, int]:
     """이벤트 토픽에 실제로 몇 건 들어갔는지. 0이면 더 기다릴 이유가 없다."""
     out = {}
     for t in ("events.view", "events.cart", "events.purchase"):
-        r = sh("docker", "exec", "data-brain-kafka-1", "/opt/kafka/bin/kafka-get-offsets.sh",
+        r = sh("docker", "exec", KAFKA, "/opt/kafka/bin/kafka-get-offsets.sh",
                "--bootstrap-server", "localhost:9092", "--topic", t)
         out[t] = sum(int(ln.rsplit(":", 1)[1]) for ln in r.stdout.splitlines() if ":" in ln)
     return out
 
 
-def submit_with_args(job: str, n_running: int, *args: str) -> None:
+def submit_with_args(job: str, n_running: int, *args: str, parallelism: int | None = None) -> None:
     """Flink 작업에 인수를 붙여 제출한다. `verify_flink.submit`은 인수를 못 넘긴다.
 
     소금은 **작업 인수로** 넘긴다. `docker exec`의 환경 변수로는 안 된다 —
     거르기 단계는 TaskManager에서 돌고, JobManager에 건 환경 변수는 거기 닿지 않는다 (ADR-0022).
     """
-    r = sh("docker", "exec", "data-brain-jobmanager-1", "flink", "run", "-d", "-py",
+    p = ["-p", str(parallelism)] if parallelism else []
+    r = sh("docker", "exec", JM, "flink", "run", "-d", *p, "-py",
            f"/opt/databrain/src/databrain/flink_jobs/{job}.py", *args)
     if r.returncode != 0:
         raise RuntimeError(f"작업 제출 실패 ({job}): {(r.stderr or r.stdout).strip()[-400:]}")
@@ -107,6 +107,7 @@ def ch(sql: str, fmt: str = "TSV") -> str:
 
 def ch_reset() -> None:
     """저장 테이블을 비우고, Kafka 엔진 소비자를 새 토픽에 다시 붙인다."""
+    guard()
     for t in TABLES:
         ch(f"TRUNCATE TABLE databrain.{t}", fmt="")
     sh("docker", "restart", CH)
@@ -154,7 +155,7 @@ def agg_offsets() -> dict[str, int]:
     """Flink가 집계 토픽에 내보낸 총 건수. 적재가 끝났는지 판단하는 기준이다."""
     out = {}
     for t in ("agg.minute", "agg.purchase"):
-        r = sh("docker", "exec", "data-brain-kafka-1", "/opt/kafka/bin/kafka-get-offsets.sh",
+        r = sh("docker", "exec", KAFKA, "/opt/kafka/bin/kafka-get-offsets.sh",
                "--bootstrap-server", "localhost:9092", "--topic", t)
         out[t] = sum(int(ln.rsplit(":", 1)[1]) for ln in r.stdout.splitlines() if ":" in ln)
     return out
@@ -249,7 +250,7 @@ def shed(day: str, speed: str, view_rate: float) -> dict:
     reset()
     ch_reset()
     now = int(time.time() * 1000)
-    pr = Producer({"bootstrap.servers": "localhost:29092"})
+    pr = Producer({"bootstrap.servers": B})
     pr.produce("control.rates", key=b"rates", value=json.dumps(
         {"version": now, "cart": 1.0, "view": view_rate, "at_ms": now}).encode())
     pr.flush()

@@ -133,7 +133,9 @@ docs/sampling-cctv.html   상위 사용자 기준 비교 관제실 페이지 (ht
 
 ## 현재 단계와 다음 할 일
 - 단계: 1단계 (환경·재생기·데이터 준비, ~11/8)
-- 다음: E1 기준선 — Kafka 볼륨·Terraform(`infra/terraform/`)은 준비됨(2026-12-14). **apply(AWS 띄우기)는 주인에게 먼저 묻는다** (자세히: docs/devlog.md 2장)
+- 다음: E1 기준선 — **홈랩에서, 병렬 2** (ADR-0026). EC2 Terraform은 준비만 해 둠 (apply는 주인에게 먼저 묻는다)
+- **홈랩에서 검증 도구를 돌릴 때**: 운영 중인 `data-brain`(Dativus용)이 있다. 반드시 `BENCH_PROJECT=e1bench` 등으로
+  따로 띄운다 (`docker-compose.homelab-bench.yml` 머리 주석). 도구의 `guard()`가 운영 스택이면 멈춘다
 - ClickHouse 적재는 실제 데이터로 확인 완료 (2026-10-19, ADR-0016)
 - **검증 도구를 만들 때**: 실패를 삼키지 말고(종료 코드 확인), 기다림은 '출력'과 '읽은 건수'가
   둘 다 멈춘 뒤에 끝내고, 조건이 안 되면 '판정 불가'로 쓴다 (ADR-0016). 검증 중에는 스택을 조회만 한다
