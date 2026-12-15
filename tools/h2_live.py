@@ -13,7 +13,9 @@
 
 재는 것 (기획서 H2)
   ① 1분 칸의 95% 오차 범위가 정답을 품는 비율 (목표 95% 안팎)
-  ③ 5분 단위 조회수 오차 — 1분 추정치를 5분으로 더한 값과 정답의 상대 오차 p95 (목표 3%, ADR-0015는 8% 제안)
+  ③ 5분 단위 조회수 오차 — **창 전체 조회수**(모든 카테고리 합)의 추정과 정답의 상대 오차 p95
+     (목표 3%, ADR-0015는 8% 제안. measure_h2의 '창 총량 오차'와 같은 정의)
+  참고로 카테고리별 5분 칸 오차도 남긴다 — 작은 카테고리는 5분 합이 100을 겨우 넘어 오차가 크다 (기준 ③ 아님)
 정답이 100건 미만인 칸은 화면에 띄울 값이 아니므로 뺀다 (measure_h2와 같은 기준). 마지막 1분은 닫히지 않아 뺀다.
 """
 from __future__ import annotations
@@ -88,6 +90,19 @@ def score(day: str) -> dict:
         e5[b5] = e5.get(b5, 0.0) + (shown[(k, m)][0] if (k, m) in shown else 0.0)
     big5 = [b for b, v in t5.items() if v >= MIN_TRUE]
     err5 = [abs(e5[b] - t5[b]) / t5[b] for b in big5]
+    # 기준 ③: 창 전체 조회수. 1분이 다 차지 않은 5분 창(끝)은 뺀다
+    tw = {1: {}, 5: {}}
+    ew = {1: {}, 5: {}}
+    nmin = {}
+    for (k, m), v in want.items():
+        for w, size in ((1, 60_000), (5, 300_000)):
+            b = m // size
+            tw[w][b] = tw[w].get(b, 0) + v
+            ew[w][b] = ew[w].get(b, 0.0) + (shown[(k, m)][0] if (k, m) in shown else 0.0)
+    mins = {m for _, m in want}
+    full5 = {b for b in tw[5] if sum(1 for m in mins if m // 300_000 == b) == 5}
+    werr = {w: [abs(ew[w][b] - tw[w][b]) / tw[w][b] for b in tw[w] if tw[w][b] >= MIN_TRUE
+                and (w == 1 or b in full5)] for w in (1, 5)}
     kept = sum(shown[k][4] for k in seen)
     tot = sum(big[k] for k in seen)
     return {"칸(정답≥100)": len(big), "빠진 칸": len(big) - len(seen), "적중": len(hit), "센 칸": len(seen),
@@ -95,8 +110,10 @@ def score(day: str) -> dict:
             "실제 통과율%": round(kept / tot * 100, 2) if tot else None,
             "1분 오차 중앙%": round(st.median(err1) * 100, 1) if err1 else None, "1분 오차 p95%": p95(err1),
             "평균 상대 반폭%": round(st.mean(rel) * 100, 1) if rel else None,
-            "5분 칸": len(big5), "5분 오차 중앙%": round(st.median(err5) * 100, 2) if err5 else None,
-            "5분 오차 p95%": p95(err5)}
+            "창총량 1분 오차들%": [round(x * 100, 2) for x in werr[1]],
+            "창총량 5분 오차들%": [round(x * 100, 2) for x in werr[5]],
+            "카테고리 5분 칸": len(big5), "카테고리 5분 오차 중앙%": round(st.median(err5) * 100, 2) if err5 else None,
+            "카테고리 5분 오차 p95%": p95(err5)}
 
 
 def once(day: str, speed: str, view: float, rep: int) -> dict:
