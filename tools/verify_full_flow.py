@@ -73,10 +73,11 @@ def controller(capacity: float, up: bool) -> None:
     print(f"제어기 {'시작' if up else '정지'} (capacity={capacity:g})", flush=True)
 
 
-def replay_with_burst(day: str, speed: str, burst: str | None) -> None:
+def replay_with_burst(day: str, speed: str, burst: str | None, extra: list[str] | None = None) -> None:
     cmd = [sys.executable, "-m", "databrain.replayer.main", day, "--speed", speed, "--bootstrap", B]
     if burst:
         cmd += ["--burst", burst]
+    cmd += extra or []
     r = subprocess.run(cmd, capture_output=True, text=True, env=ENV, timeout=3600)
     if r.returncode != 0:
         raise RuntimeError(f"재생 실패: {(r.stderr or r.stdout).strip()[-500:]}")

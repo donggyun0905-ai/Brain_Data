@@ -189,6 +189,19 @@ def test_wall_clock_speed_and_burst():
     assert ts == sorted(ts)
 
 
+def test_amplify_copies_keep_time_and_get_new_ids():
+    from databrain.replayer.main import copies_at, copy_ids
+    amps = [(600, 300, 20)]
+    assert copies_at(599.9, amps) == 1
+    assert copies_at(600, amps) == 20
+    assert copies_at(899.9, amps) == 20
+    assert copies_at(900, amps) == 1
+    assert copies_at(700, amps + [(650, 100, 5)]) == 20    # 겹치면 큰 배수
+    assert copy_ids("7", "e1", 0) == ("7", "e1")             # 원본은 그대로
+    ids = {copy_ids("7", "e1", j) for j in range(20)}
+    assert len(ids) == 20 and len({u for u, _ in ids}) == 20  # 복제본마다 다른 사용자·이벤트
+
+
 # ---------- 문제 주입
 def test_injection_returns_ground_truth():
     evs = [(float(i), {"event_id": str(i)}) for i in range(10_000)]
