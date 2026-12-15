@@ -29,7 +29,7 @@ from pyflink.datastream.window import TumblingEventTimeWindows
 from pyflink.table import StreamTableEnvironment
 
 from databrain import wire
-from databrain.flink_jobs.watermarks import control_source, event_source, setup
+from databrain.flink_jobs.watermarks import control_source, event_source, new_env, setup
 from databrain.sampling.hashing import keep, weight, unit_hash
 from databrain.sampling.interval import ClusterIndex, variance_part
 from databrain.sampling.heavy import HeavyUserTracker
@@ -127,7 +127,7 @@ def build(env: StreamExecutionEnvironment, prefix: str = "", salt: str = "") -> 
 
 if __name__ == "__main__":
     import sys
-    env = StreamExecutionEnvironment.get_execution_environment()
+    env = new_env()
     env.enable_checkpointing(int(os.environ.get("CHECKPOINT_MS", "10000")))
     # 인수: [1] 토픽 앞머리(수면 재생은 "replay."), [2] 사용자 해시 소금 (독립 반복용, ADR-0022)
     build(env, prefix=sys.argv[1] if len(sys.argv) > 1 else "",

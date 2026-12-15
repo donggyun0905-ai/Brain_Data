@@ -24,12 +24,12 @@ import json
 
 from pyflink.common import Types, WatermarkStrategy
 from pyflink.common.serialization import SimpleStringSchema
-from pyflink.datastream import StreamExecutionEnvironment
 from pyflink.datastream.connectors.kafka import (KafkaOffsetResetStrategy, KafkaOffsetsInitializer,
                                                  KafkaRecordSerializationSchema, KafkaSink, KafkaSource)
 from pyflink.datastream.functions import BroadcastProcessFunction
 from pyflink.datastream.state import MapStateDescriptor
 
+from databrain.flink_jobs.watermarks import new_env
 from databrain.memory.route import newer_control, route
 
 BOOTSTRAP = "kafka:9092"
@@ -95,7 +95,7 @@ def build_rescue(env, start_ms: int, end_ms: int):
 if __name__ == "__main__":
     import sys
     mode = sys.argv[1] if len(sys.argv) > 1 else "live"
-    env = StreamExecutionEnvironment.get_execution_environment()
+    env = new_env()
     env.enable_checkpointing(10_000)
     if mode == "rescue":
         build_rescue(env, int(sys.argv[2]), int(sys.argv[3]))
