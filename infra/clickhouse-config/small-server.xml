@@ -1,0 +1,25 @@
+<!-- 작은 서버(메모리 상한 1GB)용 ClickHouse 설정. 기본값은 CPU 수(16)에 맞춰 스레드 풀을 크게 잡아
+     데이터가 없어도 메모리 상한에 부딪히고(MEMORY_LIMIT_EXCEEDED) 다시 시도하느라 CPU를 쓴다 (2026-12-16 홈랩 실측) -->
+<clickhouse>
+    <logger><level>warning</level></logger>
+    <!-- 자기 감시 로그: 데이터가 없어도 계속 쓰고 합친다 -->
+    <trace_log remove="1"/>
+    <text_log remove="1"/>
+    <metric_log remove="1"/>
+    <asynchronous_metric_log remove="1"/>
+    <query_views_log remove="1"/>
+    <processors_profile_log remove="1"/>
+    <query_metric_log remove="1"/>
+    <latency_log remove="1"/>
+    <!-- 스레드 풀: 16코어 기준 기본값(합치기 32, 예약 작업 512) → 작게 -->
+    <background_pool_size>4</background_pool_size>
+    <!-- 동시 합치기 자리 = 4 × 8 = 32 (merge_tree 기본 기준값 20·25보다 커야 시작된다) -->
+    <background_merges_mutations_concurrency_ratio>8</background_merges_mutations_concurrency_ratio>
+    <background_schedule_pool_size>32</background_schedule_pool_size>
+    <background_common_pool_size>4</background_common_pool_size>
+    <background_move_pool_size>2</background_move_pool_size>
+    <background_fetches_pool_size>2</background_fetches_pool_size>
+    <background_buffer_flush_schedule_pool_size>4</background_buffer_flush_schedule_pool_size>
+    <background_distributed_schedule_pool_size>4</background_distributed_schedule_pool_size>
+    <mark_cache_size>134217728</mark_cache_size>
+</clickhouse>
