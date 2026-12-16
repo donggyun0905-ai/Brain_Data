@@ -85,6 +85,9 @@ def submit_with_args(job: str, n_running: int, *args: str, parallelism: int | No
     거르기 단계는 TaskManager에서 돌고, JobManager에 건 환경 변수는 거기 닿지 않는다 (ADR-0022).
     """
     p = ["-p", str(parallelism)] if parallelism else []
+    # 실험용 Flink 설정 덮어쓰기: BENCH_FLINK_D="python.fn-execution.bundle.time=100,..." (2026-12-15 4초 바닥 조사)
+    for kv in filter(None, os.environ.get("BENCH_FLINK_D", "").split(",")):
+        p += ["-D", kv]
     r = sh("docker", "exec", JM, "flink", "run", "-d", *p, "-py",
            f"/opt/databrain/src/databrain/flink_jobs/{job}.py", *args)
     if r.returncode != 0:

@@ -20,7 +20,9 @@ Flink 작업 공용 소스와 워터마크 설정 (ADR-0007).
 """
 from __future__ import annotations
 
-from pyflink.common import Duration, Types, WatermarkStrategy
+import os
+
+from pyflink.common import Configuration, Duration, Types, WatermarkStrategy
 from pyflink.common.serialization import SimpleStringSchema
 from pyflink.datastream.connectors.kafka import KafkaOffsetsInitializer, KafkaSource
 
@@ -28,6 +30,20 @@ OUT_OF_ORDER_S = 5        # 같은 파티션 안에서 허용하는 순서 뒤�
 IDLE = "10 s"             # 이 시간 동안 데이터가 없는 파티션은 기준선 계산에서 뺀다 (설계 원칙 9)
 CONTROL_IDLE = Duration.of_millis(500)
 TAB = "\t"
+
+
+# PyFlink가 Java↔파이썬 사이를 묶음으로 주고받는 시간 (기본 1초). 작업자당 수천 건/초로는 묶음 크기(10만)가
+# 절대 안 차서 늘 이 시계로 끝난다. 많이 거를수록 파이썬 단계 출력이 적어 시계만 기다리고, 단계가 겹쳐
+# 신선도가 약 4초에서 막혔다 (2026-12-15 실측). 250ms: 신선도 1~1.5초 단축, 처리 능력 약 10% 손해 (devlog 2026-12-15)
+BUNDLE_MS = int(os.environ.get("PY_BUNDLE_MS", "250"))
+
+
+def new_env():
+    """작업 공용 실행 환경. 묶음 시간을 여기서 정한다 (main·vital·memory 모두)."""
+    from pyflink.datastream import StreamExecutionEnvironment
+    conf = Configuration()
+    conf.set_string("python.fn-execution.bundle.time", str(BUNDLE_MS))
+    return StreamExecutionEnvironment.get_execution_environment(conf)
 
 
 def setup(t_env) -> None:

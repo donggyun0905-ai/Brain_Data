@@ -115,7 +115,7 @@ services:
     depends_on: { kafka-init: { condition: service_completed_successfully } }   # 토픽이 생긴 뒤 시작
     restart: unless-stopped
     command: ["python", "-m", "databrain.controller.main", "--bootstrap", "kafka:9092", "--flink-rest", "http://jobmanager:8081",
-              "--capacity", "${CAPACITY_EPS:-10000}",
+              "--capacity", "${CAPACITY_EPS:-2800}",
               "--memory-capacity", "${MEMORY_CAPACITY_TPS:-0}"]   # 0이면 대화 기억 레인 제어 안 함 (ADR-0024)
 
   replayer:                     # 상시 실행 아님: docker compose run --rm replayer <경로> --speed 100

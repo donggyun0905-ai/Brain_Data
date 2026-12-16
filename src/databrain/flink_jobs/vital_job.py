@@ -12,13 +12,12 @@ import time
 from pyflink.common import Types
 from pyflink.common.serialization import SimpleStringSchema
 from pyflink.common.time import Time
-from pyflink.datastream import StreamExecutionEnvironment
 from pyflink.datastream.connectors.kafka import KafkaRecordSerializationSchema, KafkaSink
 from pyflink.datastream.window import TumblingEventTimeWindows
 from pyflink.table import StreamTableEnvironment
 
 from databrain import wire
-from databrain.flink_jobs.watermarks import event_source, setup
+from databrain.flink_jobs.watermarks import event_source, new_env, setup
 
 BOOTSTRAP = "kafka:9092"
 
@@ -37,7 +36,7 @@ def merge(a, b):
 if __name__ == "__main__":
     import sys
     prefix = sys.argv[1] if len(sys.argv) > 1 else ""
-    env = StreamExecutionEnvironment.get_execution_environment()
+    env = new_env()
     env.enable_checkpointing(10_000)
     t_env = StreamTableEnvironment.create(env)
     setup(t_env)
